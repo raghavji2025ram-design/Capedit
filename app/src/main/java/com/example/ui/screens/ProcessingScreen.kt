@@ -1,0 +1,227 @@
+package com.example.ui.screens
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.ai.TranscriptionStage
+import com.example.data.model.CaptionLanguage
+import com.example.ui.theme.CapBackground
+import com.example.ui.theme.CapChip
+import com.example.ui.theme.CapDanger
+import com.example.ui.theme.CapDivider
+import com.example.ui.theme.CapSelectionYellow
+import com.example.ui.theme.CapSheet
+import com.example.ui.theme.CapSuccess
+import com.example.ui.theme.CapTextDisabled
+import com.example.ui.theme.CapTextPrimary
+import com.example.ui.theme.CapTextSecondary
+import com.example.ui.viewmodel.TranscriptionUiState
+
+@Composable
+fun ProcessingScreen(
+    state: TranscriptionUiState,
+    onRetry: () -> Unit,
+    onEditManually: () -> Unit,
+    onCancel: () -> Unit
+) {
+    BackHandler { onCancel() }
+
+    val steps = buildList {
+        add(TranscriptionStage.EXTRACTING_AUDIO to "Extract audio track")
+        add(TranscriptionStage.TRANSCRIBING to "Transcribe with word timestamps")
+        if (state.language == CaptionLanguage.HINGLISH) {
+            add(TranscriptionStage.TRANSLITERATING to "Transliterate Hindi → Roman")
+        }
+        add(TranscriptionStage.SEGMENTING to "Build caption segments")
+    }
+
+    val currentOrdinal = steps.indexOfFirst { it.first == state.stage }.let {
+        if (state.stage == TranscriptionStage.COMPLETED) steps.size else it
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(CapBackground)
+            .safeDrawingPadding()
+    ) {
+        // Top close
+        IconButton(
+            onClick = onCancel,
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(8.dp)
+        ) {
+            Icon(Icons.Rounded.Close, contentDescription = "Cancel", tint = CapTextPrimary)
+        }
+
+        Column(
+            modifier = Modifier
+                .align(Alignment.Center)
+                .widthIn(max = 420.dp)
+                .fillMaxWidth()
+                .padding(horizontal = 28.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(20.dp)
+        ) {
+            if (state.error != null) {
+                Box(
+                    modifier = Modifier
+                        .size(64.dp)
+                        .clip(CircleShape)
+                        .background(CapDanger.copy(alpha = 0.14f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.Outlined.ErrorOutline,
+                        contentDescription = null,
+                        tint = CapDanger,
+                        modifier = Modifier.size(34.dp)
+                    )
+                }
+                Text(
+                    text = "Transcription paused",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = CapTextPrimary
+                )
+                Text(
+                    text = state.error,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = CapTextSecondary,
+                    textAlign = TextAlign.Center
+                )
+                Button(
+                    onClick = onRetry,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp),
+                    shape = RoundedCornerShape(50),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = CapTextPrimary,
+                        contentColor = CapBackground
+                    )
+                ) {
+                    Text("Retry", fontWeight = FontWeight.SemiBold)
+                }
+                OutlinedButton(
+                    onClick = onEditManually,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp),
+                    shape = RoundedCornerShape(50)
+                ) {
+                    Text("Edit offline manually", color = CapTextPrimary)
+                }
+            } else {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(52.dp),
+                    color = CapSelectionYellow,
+                    trackColor = CapChip,
+                    strokeWidth = 3.5.dp
+                )
+
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = state.message.ifEmpty { "Processing video…" },
+                        style = MaterialTheme.typography.titleMedium,
+                        color = CapTextPrimary,
+                        textAlign = TextAlign.Center
+                    )
+                    Text(
+                        text = "${state.language.displayName} • ${state.projectTitle}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = CapTextSecondary
+                    )
+                }
+
+                Spacer(Modifier.height(4.dp))
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(CapSheet)
+                        .border(1.dp, CapDivider, RoundedCornerShape(16.dp))
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    steps.forEachIndexed { idx, (_, label) ->
+                        val done = idx < currentOrdinal
+                        val active = idx == currentOrdinal
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            when {
+                                done -> Icon(
+                                    Icons.Outlined.CheckCircle,
+                                    contentDescription = null,
+                                    tint = CapSuccess,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                active -> Box(
+                                    modifier = Modifier
+                                        .size(18.dp)
+                                        .clip(CircleShape)
+                                        .background(CapSelectionYellow)
+                                )
+                                else -> Box(
+                                    modifier = Modifier
+                                        .size(18.dp)
+                                        .clip(CircleShape)
+                                        .border(1.5.dp, CapTextDisabled, CircleShape)
+                                )
+                            }
+                            Text(
+                                text = label,
+                                fontSize = 13.sp,
+                                color = when {
+                                    done || active -> CapTextPrimary
+                                    else -> CapTextDisabled
+                                },
+                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,845 @@
+package com.example.ui.viewmodel
+
+import android.app.Application
+import android.graphics.Bitmap
+import android.net.Uri
+import android.util.Log
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.ai.GeminiTranscriptionService
+import com.example.ai.TranscriptionStage
+import com.example.data.local.CapEditDatabase
+import com.example.data.local.CapEditRepository
+import com.example.data.model.CaptionAnimation
+import com.example.data.model.CaptionLanguage
+import com.example.data.model.CaptionPosition
+import com.example.data.model.CustomFont
+import com.example.data.model.CustomSwatch
+import com.example.data.model.EditorMode
+import com.example.data.model.EditorSnapshot
+import com.example.data.model.ExportFormat
+import com.example.data.model.Project
+import com.example.data.model.Segment
+import com.example.data.model.Style
+import com.example.data.model.Word
+import com.example.data.model.mergeStyleIntoWord
+import com.example.media.AudioExtractor
+import com.example.media.CaptionExporter
+import com.example.media.ExportResult
+import com.example.media.FontManager
+import com.example.media.VideoMetadata
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import java.util.UUID
+
+private const val TAG = "CapEditViewModel"
+private const val MAX_UNDO_STEPS = 50
+
+sealed interface AppScreen {
+    data object Home : AppScreen
+    data object Processing : AppScreen
+    data object Editor : AppScreen
+}
+
+data class PendingImport(
+    val metadata: VideoMetadata,
+    val selectedLanguage: CaptionLanguage = CaptionLanguage.HINGLISH
+)
+
+data class TranscriptionUiState(
+    val stage: TranscriptionStage = TranscriptionStage.IDLE,
+    val message: String = "",
+    val error: String? = null,
+    val projectTitle: String = "",
+    val language: CaptionLanguage = CaptionLanguage.HINGLISH
+)
+
+data class ExportUiState(
+    val isExporting: Boolean = false,
+    val format: ExportFormat = ExportFormat.BURNED_MP4,
+    val progress: Float = 0f,
+    val message: String = "",
+    val result: ExportResult? = null,
+    val error: String? = null
+)
+
+class CapEditViewModel(application: Application) : AndroidViewModel(application) {
+    private val context = application.applicationContext
+    private val dao = CapEditDatabase.getInstance(context).capEditDao()
+    private val repository = CapEditRepository(context, dao)
+    private val transcriptionService = GeminiTranscriptionService(context)
+
+    val projects: StateFlow<List<Project>> = repository.projects
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val swatches: StateFlow<List<CustomSwatch>> = repository.swatches
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val fonts: StateFlow<List<CustomFont>> = repository.fonts
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), FontManager.bundledFonts)
+
+    private val _screen = MutableStateFlow<AppScreen>(AppScreen.Home)
+    val screen: StateFlow<AppScreen> = _screen.asStateFlow()
+
+    private val _pendingImport = MutableStateFlow<PendingImport?>(null)
+    val pendingImport: StateFlow<PendingImport?> = _pendingImport.asStateFlow()
+
+    private val _currentProject = MutableStateFlow<Project?>(null)
+    val currentProject: StateFlow<Project?> = _currentProject.asStateFlow()
+
+    private val _editorMode = MutableStateFlow(EditorMode.EDIT)
+    val editorMode: StateFlow<EditorMode> = _editorMode.asStateFlow()
+
+    private val _selectedWordIds = MutableStateFlow<Set<String>>(emptySet())
+    val selectedWordIds: StateFlow<Set<String>> = _selectedWordIds.asStateFlow()
+
+    private val _isPlaying = MutableStateFlow(false)
+    val isPlaying: StateFlow<Boolean> = _isPlaying.asStateFlow()
+
+    private val _playbackMs = MutableStateFlow(0L)
+    val playbackMs: StateFlow<Long> = _playbackMs.asStateFlow()
+
+    private val _seekRequestMs = MutableStateFlow<Long?>(null)
+    val seekRequestMs: StateFlow<Long?> = _seekRequestMs.asStateFlow()
+
+    private val _isFullscreen = MutableStateFlow(false)
+    val isFullscreen: StateFlow<Boolean> = _isFullscreen.asStateFlow()
+
+    private val _transcriptionState = MutableStateFlow(TranscriptionUiState())
+    val transcriptionState: StateFlow<TranscriptionUiState> = _transcriptionState.asStateFlow()
+
+    private val _exportState = MutableStateFlow(ExportUiState())
+    val exportState: StateFlow<ExportUiState> = _exportState.asStateFlow()
+
+    private val _toastMessage = MutableStateFlow<String?>(null)
+    val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
+
+    private val _eyedropperFrame = MutableStateFlow<Bitmap?>(null)
+    val eyedropperFrame: StateFlow<Bitmap?> = _eyedropperFrame.asStateFlow()
+
+    private val undoStack = ArrayDeque<EditorSnapshot>()
+    private val redoStack = ArrayDeque<EditorSnapshot>()
+
+    private val _canUndo = MutableStateFlow(false)
+    val canUndo: StateFlow<Boolean> = _canUndo.asStateFlow()
+
+    private val _canRedo = MutableStateFlow(false)
+    val canRedo: StateFlow<Boolean> = _canRedo.asStateFlow()
+
+    private var autosaveJob: Job? = null
+    private var transcriptionJob: Job? = null
+    private var exportJob: Job? = null
+    private var activeVideoMetaForRetry: VideoMetadata? = null
+    private var activeExistingProjectForRetranscribe: Project? = null
+
+    init {
+        viewModelScope.launch {
+            val currentSwatches = repository.swatches.first()
+            repository.seedDefaultSwatchesIfEmpty(currentSwatches)
+            val currentFonts = repository.fonts.first()
+            FontManager.preloadCustomFonts(currentFonts)
+        }
+    }
+
+    fun consumeToast() {
+        _toastMessage.value = null
+    }
+
+    fun showToast(message: String) {
+        _toastMessage.value = message
+    }
+
+    // ---- Import & Project Management ----
+
+    fun onVideoSelected(uri: Uri) {
+        viewModelScope.launch {
+            _toastMessage.value = "Importing video…"
+            val result = AudioExtractor.importVideoToAppStorage(context, uri)
+            result.onSuccess { meta ->
+                _toastMessage.value = null
+                _pendingImport.value = PendingImport(metadata = meta)
+            }.onFailure { err ->
+                _toastMessage.value = err.localizedMessage ?: "Failed to import video."
+            }
+        }
+    }
+
+    fun dismissPendingImport() {
+        _pendingImport.value = null
+    }
+
+    fun selectPendingLanguage(language: CaptionLanguage) {
+        _pendingImport.update { it?.copy(selectedLanguage = language) }
+    }
+
+    fun startAutoCaptionsForPendingImport() {
+        val pending = _pendingImport.value ?: return
+        _pendingImport.value = null
+        activeVideoMetaForRetry = pending.metadata
+        activeExistingProjectForRetranscribe = null
+        launchTranscription(pending.metadata, pending.selectedLanguage, existingProject = null)
+    }
+
+    fun createProjectWithoutCaptions() {
+        val pending = _pendingImport.value ?: return
+        _pendingImport.value = null
+        val starterProject = Project(
+            title = pending.metadata.title,
+            videoPath = pending.metadata.localFile.absolutePath,
+            durationMs = pending.metadata.durationMs,
+            language = pending.selectedLanguage,
+            segments = emptyList()
+        )
+        viewModelScope.launch {
+            repository.saveProject(starterProject)
+            openProject(starterProject)
+        }
+    }
+
+    fun reTranscribeCurrentProject(language: CaptionLanguage) {
+        val project = _currentProject.value ?: return
+        activeExistingProjectForRetranscribe = project
+        val meta = VideoMetadata(
+            localFile = java.io.File(project.videoPath),
+            title = project.title,
+            durationMs = project.durationMs,
+            width = 1080,
+            height = 1920
+        )
+        activeVideoMetaForRetry = meta
+        launchTranscription(meta, language, existingProject = project)
+    }
+
+    private fun launchTranscription(
+        metadata: VideoMetadata,
+        language: CaptionLanguage,
+        existingProject: Project?
+    ) {
+        transcriptionJob?.cancel()
+        _isPlaying.value = false
+        _screen.value = AppScreen.Processing
+        _transcriptionState.value = TranscriptionUiState(
+            stage = TranscriptionStage.EXTRACTING_AUDIO,
+            message = "Extracting audio track…",
+            error = null,
+            projectTitle = metadata.title,
+            language = language
+        )
+
+        transcriptionJob = viewModelScope.launch {
+            var tempAudioFile: java.io.File? = null
+            try {
+                val extractRes = AudioExtractor.extractAudioTrack(context, metadata.localFile.absolutePath)
+                val (audioFile, mimeType) = extractRes.getOrThrow()
+                tempAudioFile = audioFile
+
+                val segments = transcriptionService.transcribeAudio(
+                    audioFile = audioFile,
+                    mimeType = mimeType,
+                    durationMs = metadata.durationMs,
+                    language = language,
+                    onStageChanged = { stage, msg ->
+                        _transcriptionState.update {
+                            it.copy(stage = stage, message = msg, error = null)
+                        }
+                    }
+                )
+
+                val project = (existingProject?.copy(
+                    language = language,
+                    segments = segments,
+                    updatedAt = System.currentTimeMillis()
+                ) ?: Project(
+                    title = metadata.title,
+                    videoPath = metadata.localFile.absolutePath,
+                    durationMs = metadata.durationMs,
+                    language = language,
+                    segments = segments
+                ))
+
+                repository.saveProject(project)
+                _transcriptionState.update {
+                    it.copy(stage = TranscriptionStage.COMPLETED, message = "Ready!")
+                }
+                openProject(project)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Transcription failed", e)
+                _transcriptionState.update {
+                    it.copy(
+                        stage = TranscriptionStage.ERROR,
+                        error = e.localizedMessage ?: "Transcription failed. Check your connection and retry."
+                    )
+                }
+            } finally {
+                runCatching { tempAudioFile?.delete() }
+            }
+        }
+    }
+
+    fun retryTranscription() {
+        val meta = activeVideoMetaForRetry ?: return
+        val lang = _transcriptionState.value.language
+        launchTranscription(meta, lang, activeExistingProjectForRetranscribe)
+    }
+
+    fun cancelTranscription() {
+        transcriptionJob?.cancel()
+        transcriptionJob = null
+        val existing = activeExistingProjectForRetranscribe
+        if (existing != null) {
+            openProject(existing)
+        } else {
+            _screen.value = AppScreen.Home
+        }
+        _transcriptionState.value = TranscriptionUiState()
+    }
+
+    fun openEditorManuallyAfterFailure() {
+        val existing = activeExistingProjectForRetranscribe
+        if (existing != null) {
+            openProject(existing)
+            return
+        }
+        val meta = activeVideoMetaForRetry ?: run {
+            _screen.value = AppScreen.Home
+            return
+        }
+        val project = Project(
+            title = meta.title,
+            videoPath = meta.localFile.absolutePath,
+            durationMs = meta.durationMs,
+            language = _transcriptionState.value.language,
+            segments = emptyList()
+        )
+        viewModelScope.launch {
+            repository.saveProject(project)
+            openProject(project)
+        }
+    }
+
+    fun openProject(project: Project) {
+        undoStack.clear()
+        redoStack.clear()
+        updateUndoRedoFlags()
+        _currentProject.value = project
+        _selectedWordIds.value = emptySet()
+        _editorMode.value = EditorMode.EDIT
+        _playbackMs.value = 0L
+        _isPlaying.value = false
+        _isFullscreen.value = false
+        _screen.value = AppScreen.Editor
+    }
+
+    fun closeEditor() {
+        flushAutosaveImmediately()
+        _isPlaying.value = false
+        _isFullscreen.value = false
+        _selectedWordIds.value = emptySet()
+        _screen.value = AppScreen.Home
+    }
+
+    fun deleteProject(project: Project) {
+        viewModelScope.launch {
+            repository.deleteProject(project)
+            _toastMessage.value = "Project deleted"
+        }
+    }
+
+    // ---- Playback & Mode Controls ----
+
+    fun setEditorMode(mode: EditorMode) {
+        _editorMode.value = mode
+        if (mode == EditorMode.EDIT && _selectedWordIds.value.size > 1) {
+            // Keep selection intact for batch delete/merge
+        }
+    }
+
+    fun togglePlayPause() {
+        _isPlaying.update { !it }
+    }
+
+    fun setPlaying(playing: Boolean) {
+        _isPlaying.value = playing
+    }
+
+    fun updatePlaybackPosition(ms: Long) {
+        _playbackMs.value = ms.coerceAtLeast(0L)
+    }
+
+    fun seekTo(ms: Long) {
+        val clamped = ms.coerceIn(0L, _currentProject.value?.durationMs ?: Long.MAX_VALUE)
+        _playbackMs.value = clamped
+        _seekRequestMs.value = clamped
+    }
+
+    fun consumeSeekRequest() {
+        _seekRequestMs.value = null
+    }
+
+    fun toggleFullscreen() {
+        _isFullscreen.update { !it }
+    }
+
+    fun exitFullscreen() {
+        _isFullscreen.value = false
+    }
+
+    // ---- Selection ----
+
+    fun onWordTapped(word: Word) {
+        seekTo(word.start)
+        when (_editorMode.value) {
+            EditorMode.EDIT -> {
+                _selectedWordIds.value = setOf(word.id)
+            }
+            EditorMode.HIGHLIGHT -> {
+                _selectedWordIds.value = setOf(word.id)
+            }
+        }
+    }
+
+    fun toggleWordSelection(word: Word) {
+        _selectedWordIds.update { current ->
+            if (word.id in current) current - word.id else current + word.id
+        }
+    }
+
+    fun selectWordRange(startWordId: String, endWordId: String) {
+        val project = _currentProject.value ?: return
+        val flat = project.segments.flatMap { it.words }
+        val i1 = flat.indexOfFirst { it.id == startWordId }
+        val i2 = flat.indexOfFirst { it.id == endWordId }
+        if (i1 == -1 || i2 == -1) return
+        val range = if (i1 <= i2) i1..i2 else i2..i1
+        _selectedWordIds.value = flat.slice(range).map { it.id }.toSet()
+    }
+
+    fun clearSelection() {
+        _selectedWordIds.value = emptySet()
+    }
+
+    // ---- Undo / Redo & Autosave ----
+
+    private fun pushSnapshotAndApply(transform: (Project) -> Project) {
+        val current = _currentProject.value ?: return
+        undoStack.addLast(
+            EditorSnapshot(
+                segments = current.segments,
+                globalStyle = current.globalStyle,
+                boxOffsetX = current.boxOffsetX,
+                boxOffsetY = current.boxOffsetY,
+                positionPreset = current.positionPreset
+            )
+        )
+        while (undoStack.size > MAX_UNDO_STEPS) undoStack.removeFirst()
+        redoStack.clear()
+        updateUndoRedoFlags()
+
+        val updated = transform(current).copy(updatedAt = System.currentTimeMillis())
+        _currentProject.value = updated
+        scheduleAutosave(updated)
+    }
+
+    fun undo() {
+        val current = _currentProject.value ?: return
+        val prev = undoStack.removeLastOrNull() ?: return
+        redoStack.addLast(
+            EditorSnapshot(
+                segments = current.segments,
+                globalStyle = current.globalStyle,
+                boxOffsetX = current.boxOffsetX,
+                boxOffsetY = current.boxOffsetY,
+                positionPreset = current.positionPreset
+            )
+        )
+        updateUndoRedoFlags()
+        val restored = current.copy(
+            segments = prev.segments,
+            globalStyle = prev.globalStyle,
+            boxOffsetX = prev.boxOffsetX,
+            boxOffsetY = prev.boxOffsetY,
+            positionPreset = prev.positionPreset,
+            updatedAt = System.currentTimeMillis()
+        )
+        _currentProject.value = restored
+        scheduleAutosave(restored)
+    }
+
+    fun redo() {
+        val current = _currentProject.value ?: return
+        val next = redoStack.removeLastOrNull() ?: return
+        undoStack.addLast(
+            EditorSnapshot(
+                segments = current.segments,
+                globalStyle = current.globalStyle,
+                boxOffsetX = current.boxOffsetX,
+                boxOffsetY = current.boxOffsetY,
+                positionPreset = current.positionPreset
+            )
+        )
+        updateUndoRedoFlags()
+        val restored = current.copy(
+            segments = next.segments,
+            globalStyle = next.globalStyle,
+            boxOffsetX = next.boxOffsetX,
+            boxOffsetY = next.boxOffsetY,
+            positionPreset = next.positionPreset,
+            updatedAt = System.currentTimeMillis()
+        )
+        _currentProject.value = restored
+        scheduleAutosave(restored)
+    }
+
+    private fun updateUndoRedoFlags() {
+        _canUndo.value = undoStack.isNotEmpty()
+        _canRedo.value = redoStack.isNotEmpty()
+    }
+
+    private fun scheduleAutosave(project: Project) {
+        autosaveJob?.cancel()
+        autosaveJob = viewModelScope.launch {
+            delay(300L)
+            repository.saveProject(project)
+        }
+    }
+
+    private fun flushAutosaveImmediately() {
+        val project = _currentProject.value ?: return
+        autosaveJob?.cancel()
+        viewModelScope.launch {
+            repository.saveProject(project)
+        }
+    }
+
+    // ---- Edit Mode Mutations ----
+
+    fun updateWordText(wordId: String, newText: String) {
+        val trimmed = newText.trim()
+        if (trimmed.isEmpty()) return
+        pushSnapshotAndApply { project ->
+            project.copy(
+                segments = project.segments.map { seg ->
+                    seg.copy(
+                        words = seg.words.map { w ->
+                            if (w.id == wordId) w.copy(text = trimmed) else w
+                        }
+                    )
+                }
+            )
+        }
+    }
+
+    fun updateWordDisplayTextOverride(wordIds: Set<String>, override: String?) {
+        val clean = override?.trim().takeIf { !it.isNullOrEmpty() }
+        pushSnapshotAndApply { project ->
+            project.copy(
+                segments = project.segments.map { seg ->
+                    seg.copy(
+                        words = seg.words.map { w ->
+                            if (w.id in wordIds) w.copy(displayText = clean) else w
+                        }
+                    )
+                }
+            )
+        }
+    }
+
+    fun updateWordTiming(wordId: String, startMs: Long, endMs: Long) {
+        val maxDur = _currentProject.value?.durationMs ?: Long.MAX_VALUE
+        val safeStart = startMs.coerceIn(0L, maxDur)
+        val safeEnd = endMs.coerceIn(safeStart + 80L, maxDur.coerceAtLeast(safeStart + 80L))
+        pushSnapshotAndApply { project ->
+            project.copy(
+                segments = project.segments.map { seg ->
+                    if (seg.words.none { it.id == wordId }) return@map seg
+                    val words = seg.words.map { w ->
+                        if (w.id == wordId) w.copy(start = safeStart, end = safeEnd) else w
+                    }.sortedBy { it.start }
+                    seg.copy(
+                        start = words.first().start,
+                        end = words.last().end,
+                        words = words
+                    )
+                }.sortedBy { it.start }
+            )
+        }
+    }
+
+    fun deleteSelectedWords() {
+        val ids = _selectedWordIds.value
+        if (ids.isEmpty()) return
+        pushSnapshotAndApply { project ->
+            val updatedSegments = project.segments.mapNotNull { seg ->
+                val remaining = seg.words.filterNot { it.id in ids }
+                if (remaining.isEmpty()) null
+                else seg.copy(
+                    start = remaining.first().start,
+                    end = remaining.last().end,
+                    words = remaining
+                )
+            }
+            project.copy(segments = updatedSegments)
+        }
+        _selectedWordIds.value = emptySet()
+    }
+
+    fun splitSegmentAtWord(wordId: String) {
+        pushSnapshotAndApply { project ->
+            val out = mutableListOf<Segment>()
+            for (seg in project.segments) {
+                val idx = seg.words.indexOfFirst { it.id == wordId }
+                if (idx <= 0 || idx >= seg.words.size) {
+                    out.add(seg)
+                    continue
+                }
+                val first = seg.words.take(idx)
+                val second = seg.words.drop(idx)
+                out.add(seg.copy(start = first.first().start, end = first.last().end, words = first))
+                out.add(
+                    Segment(
+                        id = UUID.randomUUID().toString(),
+                        start = second.first().start,
+                        end = second.last().end,
+                        words = second,
+                        animation = seg.animation,
+                        animationDurationMs = seg.animationDurationMs
+                    )
+                )
+            }
+            project.copy(segments = out)
+        }
+    }
+
+    fun mergeSegmentWithNext(wordId: String) {
+        pushSnapshotAndApply { project ->
+            val segs = project.segments.toMutableList()
+            val idx = segs.indexOfFirst { s -> s.words.any { it.id == wordId } }
+            if (idx == -1 || idx >= segs.lastIndex) return@pushSnapshotAndApply project
+            val a = segs[idx]
+            val b = segs[idx + 1]
+            val combined = (a.words + b.words).sortedBy { it.start }
+            segs[idx] = a.copy(start = combined.first().start, end = combined.last().end, words = combined)
+            segs.removeAt(idx + 1)
+            project.copy(segments = segs)
+        }
+    }
+
+    fun addManualWordAtCurrentTime(text: String) {
+        val clean = text.trim()
+        if (clean.isEmpty()) return
+        val start = _playbackMs.value
+        val end = (start + 900L).coerceAtMost(_currentProject.value?.durationMs ?: (start + 900L))
+        val newWord = Word(text = clean, start = start, end = end.coerceAtLeast(start + 200L))
+        pushSnapshotAndApply { project ->
+            val seg = Segment(start = newWord.start, end = newWord.end, words = listOf(newWord))
+            project.copy(segments = (project.segments + seg).sortedBy { it.start })
+        }
+    }
+
+    // ---- Highlight Mode & Global Style ----
+
+    fun applyStyleToSelectedWords(transform: (Style) -> Style) {
+        val ids = _selectedWordIds.value
+        if (ids.isEmpty()) return
+        pushSnapshotAndApply { project ->
+            project.copy(
+                segments = project.segments.map { seg ->
+                    seg.copy(
+                        words = seg.words.map { w ->
+                            if (w.id in ids) mergeStyleIntoWord(w, project.globalStyle, transform) else w
+                        }
+                    )
+                }
+            )
+        }
+    }
+
+    fun clearHighlightForSelectedWords() {
+        val ids = _selectedWordIds.value
+        if (ids.isEmpty()) return
+        pushSnapshotAndApply { project ->
+            project.copy(
+                segments = project.segments.map { seg ->
+                    seg.copy(
+                        words = seg.words.map { w ->
+                            if (w.id in ids) w.copy(style = null) else w
+                        }
+                    )
+                }
+            )
+        }
+    }
+
+    fun updateGlobalStyle(transform: (Style) -> Style) {
+        pushSnapshotAndApply { project ->
+            project.copy(globalStyle = transform(project.globalStyle))
+        }
+    }
+
+    fun updatePositionPreset(preset: CaptionPosition) {
+        pushSnapshotAndApply { project ->
+            project.copy(
+                positionPreset = preset,
+                boxOffsetX = 0f,
+                boxOffsetY = preset.offsetY
+            )
+        }
+    }
+
+    fun updateBoxOffset(offsetX: Float, offsetY: Float) {
+        val current = _currentProject.value ?: return
+        val updated = current.copy(
+            boxOffsetX = offsetX.coerceIn(-0.4f, 0.4f),
+            boxOffsetY = offsetY.coerceIn(-0.42f, 0.42f),
+            positionPreset = CaptionPosition.CUSTOM,
+            updatedAt = System.currentTimeMillis()
+        )
+        _currentProject.value = updated
+        scheduleAutosave(updated)
+    }
+
+    fun updateSegmentAnimation(segmentId: String, animation: CaptionAnimation, durationMs: Long) {
+        pushSnapshotAndApply { project ->
+            project.copy(
+                segments = project.segments.map { seg ->
+                    if (seg.id == segmentId) {
+                        seg.copy(animation = animation, animationDurationMs = durationMs)
+                    } else seg
+                }
+            )
+        }
+    }
+
+    fun applyAnimationToAllSegments(animation: CaptionAnimation, durationMs: Long) {
+        pushSnapshotAndApply { project ->
+            project.copy(
+                globalStyle = project.globalStyle.copy(animation = animation, animationDurationMs = durationMs),
+                segments = project.segments.map {
+                    it.copy(animation = animation, animationDurationMs = durationMs)
+                }
+            )
+        }
+    }
+
+    // ---- Custom Swatches & Fonts ----
+
+    fun addCustomSwatch(colorHex: String) {
+        viewModelScope.launch {
+            repository.addSwatch(colorHex)
+            _toastMessage.value = "Color swatch saved"
+        }
+    }
+
+    fun deleteCustomSwatch(id: String) {
+        viewModelScope.launch {
+            repository.deleteSwatch(id)
+        }
+    }
+
+    fun importCustomFont(uri: Uri, displayName: String) {
+        viewModelScope.launch {
+            val res = repository.importCustomFont(uri, displayName)
+            res.onSuccess { font ->
+                _toastMessage.value = "Installed font: ${font.familyName}"
+            }.onFailure { err ->
+                _toastMessage.value = err.localizedMessage ?: "Failed to import font."
+            }
+        }
+    }
+
+    fun deleteCustomFont(font: CustomFont) {
+        viewModelScope.launch {
+            repository.deleteCustomFont(font)
+            _toastMessage.value = "Removed font: ${font.familyName}"
+        }
+    }
+
+    // ---- Eyedropper ----
+
+    fun prepareEyedropperFrame() {
+        val project = _currentProject.value ?: return
+        val pos = _playbackMs.value
+        viewModelScope.launch {
+            val frame = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                AudioExtractor.loadVideoFrame(project.videoPath, pos)
+            }
+            _eyedropperFrame.value = frame
+        }
+    }
+
+    fun clearEyedropperFrame() {
+        _eyedropperFrame.value = null
+    }
+
+    // ---- Export ----
+
+    fun startExport(format: ExportFormat) {
+        val project = _currentProject.value ?: return
+        exportJob?.cancel()
+        _isPlaying.value = false
+        _exportState.value = ExportUiState(
+            isExporting = true,
+            format = format,
+            progress = 0.02f,
+            message = "Preparing export…"
+        )
+        exportJob = viewModelScope.launch {
+            try {
+                val res = CaptionExporter.exportProject(
+                    context = context,
+                    project = project,
+                    format = format,
+                    onProgress = { p, msg ->
+                        _exportState.update { it.copy(progress = p, message = msg) }
+                    }
+                )
+                res.onSuccess { exportResult ->
+                    _exportState.update {
+                        it.copy(
+                            isExporting = false,
+                            progress = 1f,
+                            message = exportResult.galleryMessage,
+                            result = exportResult
+                        )
+                    }
+                }.onFailure { err ->
+                    _exportState.update {
+                        it.copy(
+                            isExporting = false,
+                            error = err.localizedMessage ?: "Export failed."
+                        )
+                    }
+                }
+            } catch (e: CancellationException) {
+                _exportState.value = ExportUiState()
+                throw e
+            }
+        }
+    }
+
+    fun cancelExport() {
+        exportJob?.cancel()
+        exportJob = null
+        _exportState.value = ExportUiState()
+    }
+
+    fun resetExportState() {
+        _exportState.value = ExportUiState()
+    }
+
+    fun shareExportResult(result: ExportResult) {
+        runCatching { CaptionExporter.openShareSheet(context, result) }
+            .onFailure { _toastMessage.value = "Could not open share sheet." }
+    }
+}

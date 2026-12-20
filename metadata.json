@@ -1,0 +1,6 @@
+{
+  "name": "CapEdit",
+  "description": "Word-level subtitle and caption editor for vertical videos with Hindi, Hinglish, and English transcription, custom styling, fonts, animations, and export.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,22 +1,36 @@
 package com.example.ui.components
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.RotateRight
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -24,6 +38,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -32,6 +47,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.IntOffset
@@ -40,13 +56,18 @@ import androidx.compose.ui.unit.sp
 import com.example.data.model.CaptionAnimation
 import com.example.data.model.Project
 import com.example.data.model.Style
-import com.example.data.model.Word
 import com.example.data.model.effectiveStyleFor
 import com.example.data.model.parseHexColor
+import com.example.data.model.snapRotationAngle
 import com.example.media.FontManager
+import com.example.ui.theme.CapAccentCyan
+import com.example.ui.theme.CapBackground
 import com.example.ui.theme.CapSelectionYellow
+import com.example.ui.theme.JetBrainsMonoFontFamily
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
@@ -59,6 +80,9 @@ fun CaptionOverlay(
     selectedWordIds: Set<String>,
     onDragStart: () -> Unit = {},
     onDragOffset: (Float, Float) -> Unit,
+    onRotateStart: () -> Unit = {},
+    onRotateChange: (Float) -> Unit = {},
+    onToggleRotationLock: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val activeSegment = project.segments.firstOrNull { playbackMs in it.start..it.end }
@@ -72,16 +96,40 @@ fun CaptionOverlay(
     val density = LocalDensity.current
     val latestOffsetX by rememberUpdatedState(project.boxOffsetX)
     val latestOffsetY by rememberUpdatedState(project.boxOffsetY)
+    val latestRotation by rememberUpdatedState(project.globalStyle.rotationDeg)
+    val latestLocked by rememberUpdatedState(project.globalStyle.rotationLocked)
     val latestOnDragStart by rememberUpdatedState(onDragStart)
     val latestOnDragOffset by rememberUpdatedState(onDragOffset)
+    val latestOnRotateStart by rememberUpdatedState(onRotateStart)
+    val latestOnRotateChange by rememberUpdatedState(onRotateChange)
+
+    var isRotating by remember { mutableStateOf(false) }
+
+    val boxRotationDeg = project.globalStyle.rotationDeg
+    val isLocked = project.globalStyle.rotationLocked
+    val (_, isSnappedCardinal) = snapRotationAngle(boxRotationDeg, thresholdDeg = 0.6f)
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
-        val boxW = with(density) { maxWidth.toPx() }
+        val containerMaxWidth = maxWidth
+        val boxW = with(density) { containerMaxWidth.toPx() }
         val boxH = with(density) { maxHeight.toPx() }
         val latestBoxW by rememberUpdatedState(boxW)
         val latestBoxH by rememberUpdatedState(boxH)
 
-        // Keep caption text scaled harmoniously inside compact 9:16 preview card
+        // Subtle alignment guide lines when rotating or near cardinal angles
+        if (showBoundingBox && (isRotating || (abs(boxRotationDeg) > 0.1f && isSnappedCardinal))) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val cx = size.width * (0.5f + project.boxOffsetX)
+                val cy = size.height * (0.5f + project.boxOffsetY)
+                val dash = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f)
+                val guideColor = if (isSnappedCardinal) CapAccentCyan.copy(alpha = 0.72f)
+                else Color.White.copy(alpha = 0.25f)
+
+                drawLine(guideColor, Offset(0f, cy), Offset(size.width, cy), strokeWidth = 1.5f, pathEffect = dash)
+                drawLine(guideColor, Offset(cx, 0f), Offset(cx, size.height), strokeWidth = 1.5f, pathEffect = dash)
+            }
+        }
+
         val previewScale = (maxWidth.value / 340f).coerceIn(0.45f, 1.15f)
 
         val segAnim = if (activeSegment.animation != CaptionAnimation.NONE) {
@@ -90,29 +138,32 @@ fun CaptionOverlay(
             project.globalStyle.animation ?: CaptionAnimation.NONE
         }
         val elapsed = (playbackMs - activeSegment.start).coerceAtLeast(0L)
-        val dur = activeSegment.animationDurationMs.coerceAtLeast(80L).toFloat()
+        val dur = activeSegment.animationDurationMs.coerceAtLeast(100L).toFloat()
         val p = if (playbackMs in activeSegment.start..activeSegment.end) {
             (elapsed / dur).coerceIn(0f, 1f)
         } else 1f
 
         val segScale = when (segAnim) {
             CaptionAnimation.POP_IN -> when {
-                p < 0.6f -> 0.55f + (p / 0.6f) * 0.53f
-                p < 1f -> 1.08f - ((p - 0.6f) / 0.4f) * 0.08f
+                p < 0.58f -> 0.58f + (p / 0.58f) * 0.50f
+                p < 1f -> 1.08f - ((p - 0.58f) / 0.42f) * 0.08f
                 else -> 1f
+            }
+            CaptionAnimation.SOFT_ZOOM -> {
+                val eased = 1f - (1f - p).pow(4)
+                0.86f + 0.14f * eased
             }
             else -> 1f
         }
         val segAlpha = when (segAnim) {
-            CaptionAnimation.POP_IN -> (p * 2.5f).coerceIn(0f, 1f)
-            CaptionAnimation.FADE, CaptionAnimation.SLIDE_UP -> p
+            CaptionAnimation.POP_IN -> (p * 2.8f).coerceIn(0f, 1f)
+            CaptionAnimation.FADE, CaptionAnimation.SLIDE_UP -> easeOutCubic(p)
+            CaptionAnimation.SMOOTH_RISE, CaptionAnimation.SOFT_ZOOM -> (1f - (1f - p).pow(3)).coerceIn(0f, 1f)
             else -> 1f
         }
         val segShiftY = when (segAnim) {
-            CaptionAnimation.SLIDE_UP -> {
-                val inv = 1f - p
-                (inv * inv * inv) * 28f * previewScale
-            }
+            CaptionAnimation.SLIDE_UP -> (1f - easeOutCubic(p)) * 28f * previewScale
+            CaptionAnimation.SMOOTH_RISE -> (1f - easeOutQuint(p)) * 34f * previewScale
             else -> 0f
         }
 
@@ -120,6 +171,10 @@ fun CaptionOverlay(
         val visibleChars = if (segAnim == CaptionAnimation.TYPEWRITER) {
             (p * totalChars).toInt()
         } else totalChars
+
+        val wavePhase = if (segAnim == CaptionAnimation.WAVE && playbackMs in activeSegment.start..activeSegment.end) {
+            ((playbackMs - activeSegment.start) / 260f)
+        } else 0f
 
         Box(
             modifier = Modifier
@@ -129,6 +184,9 @@ fun CaptionOverlay(
                         x = (project.boxOffsetX * boxW).roundToInt(),
                         y = (project.boxOffsetY * boxH).roundToInt()
                     )
+                }
+                .graphicsLayer {
+                    rotationZ = boxRotationDeg
                 }
                 .pointerInput(project.id) {
                     detectDragGestures(
@@ -141,72 +199,166 @@ fun CaptionOverlay(
                         }
                     )
                 }
-                .then(
-                    if (showBoundingBox) {
-                        Modifier
-                            .border(
-                                width = 1.dp,
-                                color = CapSelectionYellow.copy(alpha = 0.92f),
-                                shape = RoundedCornerShape(3.dp)
-                            )
-                            .padding(horizontal = 6.dp, vertical = 4.dp)
-                    } else Modifier
-                )
-                .graphicsLayer {
-                    scaleX = segScale
-                    scaleY = segScale
-                    translationY = segShiftY
-                    alpha = segAlpha
-                }
-                .widthIn(max = maxWidth * 0.88f)
         ) {
-            var charCursor = 0
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(
-                    (5f * previewScale).dp,
-                    Alignment.CenterHorizontally
-                ),
-                verticalArrangement = Arrangement.spacedBy((2f * previewScale).dp),
-                modifier = Modifier.align(Alignment.Center)
-            ) {
-                activeSegment.words.forEach { word ->
-                    val full = word.visibleText
-                    val allowed = (visibleChars - charCursor).coerceIn(0, full.length)
-                    charCursor += full.length
-                    val shownText = if (segAnim == CaptionAnimation.TYPEWRITER) {
-                        full.substring(0, allowed)
-                    } else full
-
-                    if (shownText.isNotEmpty()) {
-                        val st = effectiveStyleFor(word, project.globalStyle)
-                        val isActiveWord = playbackMs in word.start..word.end
-                        val wordAnim = st.animation ?: segAnim
-                        val wElapsed = (playbackMs - word.start).coerceAtLeast(0L)
-                        val wDur = st.animationDurationMs.coerceAtLeast(80L).toFloat()
-                        val wp = (wElapsed / wDur).coerceIn(0f, 1f)
-
-                        val wScale = if (wordAnim == CaptionAnimation.WORD_BOUNCE && isActiveWord) {
-                            1f + 0.14f * sin(wp * PI.toFloat()).coerceAtLeast(0f)
-                        } else if (st.animation == CaptionAnimation.POP_IN && isActiveWord) {
-                            if (wp < 0.6f) 0.6f + (wp / 0.6f) * 0.5f else 1.1f - ((wp - 0.6f) / 0.4f) * 0.1f
-                        } else 1f
-
-                        val wShiftY = if (wordAnim == CaptionAnimation.WORD_BOUNCE && isActiveWord) {
-                            -6f * previewScale * sin(wp * PI.toFloat()).coerceAtLeast(0f)
-                        } else 0f
-
-                        StyledCaptionWord(
-                            word = word,
-                            displayText = shownText,
-                            style = st,
-                            previewScale = previewScale,
-                            modifier = Modifier.graphicsLayer {
-                                scaleX = wScale
-                                scaleY = wScale
-                                translationY = wShiftY
+            // Main caption box with border & smooth base motion
+            Box(
+                modifier = Modifier
+                    .then(
+                        if (showBoundingBox) {
+                            val borderColor = when {
+                                isLocked -> CapAccentCyan.copy(alpha = 0.9f)
+                                isRotating && isSnappedCardinal -> CapAccentCyan
+                                else -> CapSelectionYellow.copy(alpha = 0.92f)
                             }
-                        )
+                            Modifier
+                                .border(
+                                    width = if (isRotating || isLocked) 1.5.dp else 1.dp,
+                                    color = borderColor,
+                                    shape = RoundedCornerShape(6.dp)
+                                )
+                                .padding(horizontal = 8.dp, vertical = 5.dp)
+                        } else Modifier
+                    )
+                    .graphicsLayer {
+                        scaleX = segScale
+                        scaleY = segScale
+                        translationY = segShiftY
+                        alpha = segAlpha
                     }
+                    .widthIn(max = containerMaxWidth * 0.86f)
+            ) {
+                var charCursor = 0
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(
+                        (5f * previewScale).dp,
+                        Alignment.CenterHorizontally
+                    ),
+                    verticalArrangement = Arrangement.spacedBy((2f * previewScale).dp),
+                    modifier = Modifier.align(Alignment.Center)
+                ) {
+                    activeSegment.words.forEachIndexed { wIdx, word ->
+                        val full = word.visibleText
+                        val allowed = (visibleChars - charCursor).coerceIn(0, full.length)
+                        charCursor += full.length
+                        val shownText = if (segAnim == CaptionAnimation.TYPEWRITER) {
+                            full.substring(0, allowed)
+                        } else full
+
+                        if (shownText.isNotEmpty()) {
+                            val st = effectiveStyleFor(word, project.globalStyle)
+                            val isActiveWord = playbackMs in word.start..word.end
+                            val wordAnim = st.animation ?: segAnim
+                            val wElapsed = (playbackMs - word.start).coerceAtLeast(0L)
+                            val wDur = st.animationDurationMs.coerceAtLeast(100L).toFloat()
+                            val wp = (wElapsed / wDur).coerceIn(0f, 1f)
+
+                            val wScale = when {
+                                wordAnim == CaptionAnimation.WORD_BOUNCE && isActiveWord ->
+                                    1f + 0.14f * sin(wp * PI.toFloat()).coerceAtLeast(0f)
+                                st.animation == CaptionAnimation.POP_IN && isActiveWord ->
+                                    if (wp < 0.58f) 0.6f + (wp / 0.58f) * 0.48f else 1.08f - ((wp - 0.58f) / 0.42f) * 0.08f
+                                else -> 1f
+                            }
+
+                            val wShiftY = when {
+                                wordAnim == CaptionAnimation.WORD_BOUNCE && isActiveWord ->
+                                    -6f * previewScale * sin(wp * PI.toFloat()).coerceAtLeast(0f)
+                                segAnim == CaptionAnimation.WAVE && playbackMs in activeSegment.start..activeSegment.end ->
+                                    sin((wavePhase - wIdx * 0.55f).toDouble()).toFloat() * 4.5f * previewScale
+                                else -> 0f
+                            }
+
+                            // Only apply per-word extra rotation if different from global box rotation
+                            val extraWordRot = if (word.style != null) {
+                                word.style.rotationDeg - boxRotationDeg
+                            } else 0f
+
+                            StyledCaptionWord(
+                                displayText = shownText,
+                                style = st,
+                                previewScale = previewScale,
+                                modifier = Modifier.graphicsLayer {
+                                    scaleX = wScale
+                                    scaleY = wScale
+                                    translationY = wShiftY
+                                    rotationZ = extraWordRot
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Verification Angle Badge & Lock Toggle (top-center outside box)
+            if (showBoundingBox && (abs(boxRotationDeg) > 0.1f || isRotating || isLocked)) {
+                val badgeBg = if (isLocked) CapAccentCyan else if (isSnappedCardinal) CapAccentCyan else CapSelectionYellow
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .offset(y = (-24).dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(badgeBg)
+                        .clickable { onToggleRotationLock() }
+                        .padding(horizontal = 7.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (isLocked) {
+                        Icon(
+                            Icons.Rounded.Lock,
+                            contentDescription = "Rotation locked",
+                            tint = CapBackground,
+                            modifier = Modifier.size(10.dp)
+                        )
+                        Spacer(Modifier.width(3.dp))
+                    }
+                    Text(
+                        text = "${boxRotationDeg.roundToInt()}°${if (isSnappedCardinal && !isLocked) " ✓" else ""}",
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = CapBackground
+                    )
+                }
+            }
+
+            // Corner Rotate Handle (bottom-end) — disabled cleanly when locked
+            if (showBoundingBox) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .offset(x = 12.dp, y = 12.dp)
+                        .size(24.dp)
+                        .clip(CircleShape)
+                        .background(if (isLocked) CapAccentCyan else CapSelectionYellow)
+                        .border(1.5.dp, CapBackground, CircleShape)
+                        .pointerInput(project.id) {
+                            detectDragGestures(
+                                onDragStart = {
+                                    if (!latestLocked) {
+                                        isRotating = true
+                                        latestOnRotateStart()
+                                    }
+                                },
+                                onDragEnd = { isRotating = false },
+                                onDragCancel = { isRotating = false },
+                                onDrag = { change, dragAmount ->
+                                    if (!latestLocked) {
+                                        change.consume()
+                                        val deltaDeg = (dragAmount.x + dragAmount.y) * 0.45f
+                                        val (snapped, _) = snapRotationAngle(latestRotation + deltaDeg, thresholdDeg = 3.5f)
+                                        latestOnRotateChange(snapped)
+                                    }
+                                }
+                            )
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (isLocked) Icons.Rounded.Lock else Icons.Rounded.RotateRight,
+                        contentDescription = if (isLocked) "Rotation locked" else "Drag to rotate captions",
+                        tint = CapBackground,
+                        modifier = Modifier.size(13.dp)
+                    )
                 }
             }
         }
@@ -215,7 +367,6 @@ fun CaptionOverlay(
 
 @Composable
 private fun StyledCaptionWord(
-    word: Word,
     displayText: String,
     style: Style,
     previewScale: Float,
@@ -230,6 +381,9 @@ private fun StyledCaptionWord(
     val boxBg = style.boxColor?.let { parseHexColor(it, Color.Transparent) }
     val fillColor = parseHexColor(style.textColor, Color.White)
     val outlineColor = parseHexColor(style.outlineColor, Color.Black)
+    val glowHex = style.glowColor ?: style.gradientStart ?: style.textColor
+    val glowCol = parseHexColor(glowHex, Color.White)
+    val glowStrength = style.glowIntensity.coerceIn(0.1f, 1.5f)
 
     val textBrush: Brush? = if (style.hasGradient) {
         val c1 = parseHexColor(style.gradientStart, Color.White)
@@ -246,12 +400,12 @@ private fun StyledCaptionWord(
 
     val shadow = when {
         style.glow -> Shadow(
-            color = parseHexColor(style.gradientStart ?: style.textColor, Color.White),
+            color = glowCol.copy(alpha = (0.85f * glowStrength).coerceIn(0.2f, 1f)),
             offset = Offset.Zero,
-            blurRadius = 18f * previewScale
+            blurRadius = 22f * glowStrength * previewScale
         )
         style.shadow -> Shadow(
-            color = Color.Black.copy(alpha = 0.8f),
+            color = Color.Black.copy(alpha = 0.82f),
             offset = Offset(0f, 2f * previewScale),
             blurRadius = 6f * previewScale
         )
@@ -263,13 +417,53 @@ private fun StyledCaptionWord(
             .then(
                 if (boxBg != null && boxBg.alpha > 0.01f) {
                     Modifier
-                        .clip(RoundedCornerShape((5f * previewScale).dp))
+                        .clip(RoundedCornerShape((6f * previewScale).dp))
                         .background(boxBg)
-                        .padding(horizontal = (4f * previewScale).dp, vertical = (1.5f * previewScale).dp)
+                        .padding(horizontal = (5f * previewScale).dp, vertical = (2f * previewScale).dp)
                 } else Modifier
             ),
         contentAlignment = Alignment.Center
     ) {
+        // Multi-layer soft glow halo behind stroke & fill
+        if (style.glow) {
+            Text(
+                text = displayText,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.alpha((0.68f * glowStrength).coerceIn(0.18f, 0.95f)),
+                style = TextStyle(
+                    fontFamily = fontFamily,
+                    fontWeight = fontWeight,
+                    fontStyle = fontStyle,
+                    fontSize = fontSizeSp,
+                    lineHeight = fontSizeSp * 1.18f,
+                    color = glowCol,
+                    shadow = Shadow(
+                        color = glowCol,
+                        offset = Offset.Zero,
+                        blurRadius = 32f * glowStrength * previewScale
+                    )
+                )
+            )
+            Text(
+                text = displayText,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.alpha((0.5f * glowStrength).coerceIn(0.15f, 0.85f)),
+                style = TextStyle(
+                    fontFamily = fontFamily,
+                    fontWeight = fontWeight,
+                    fontStyle = fontStyle,
+                    fontSize = fontSizeSp,
+                    lineHeight = fontSizeSp * 1.18f,
+                    color = glowCol,
+                    shadow = Shadow(
+                        color = glowCol,
+                        offset = Offset.Zero,
+                        blurRadius = 14f * glowStrength * previewScale
+                    )
+                )
+            )
+        }
+
         // Outline stroke layer
         if (style.outlineWidth > 0.1f) {
             Text(
@@ -287,28 +481,6 @@ private fun StyledCaptionWord(
                         join = StrokeJoin.Round
                     ),
                     shadow = if (style.shadow || style.glow) shadow else null
-                )
-            )
-        }
-
-        // Glow reinforcement layer
-        if (style.glow) {
-            Text(
-                text = displayText,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.alpha(0.75f),
-                style = TextStyle(
-                    fontFamily = fontFamily,
-                    fontWeight = fontWeight,
-                    fontStyle = fontStyle,
-                    fontSize = fontSizeSp,
-                    lineHeight = fontSizeSp * 1.18f,
-                    color = parseHexColor(style.gradientStart ?: style.textColor, Color.White),
-                    shadow = Shadow(
-                        color = parseHexColor(style.gradientStart ?: style.textColor, Color.White),
-                        offset = Offset.Zero,
-                        blurRadius = 24f * previewScale
-                    )
                 )
             )
         }
@@ -341,4 +513,14 @@ private fun StyledCaptionWord(
             }
         )
     }
+}
+
+private fun easeOutCubic(p: Float): Float {
+    val inv = 1f - p.coerceIn(0f, 1f)
+    return 1f - inv * inv * inv
+}
+
+private fun easeOutQuint(p: Float): Float {
+    val inv = 1f - p.coerceIn(0f, 1f)
+    return 1f - inv * inv * inv * inv * inv
 }

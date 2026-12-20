@@ -24,13 +24,16 @@ data class TranscriptionOptions(
     val contextHint: String = ""
 )
 
-enum class CaptionAnimation(val displayName: String) {
-    NONE("None"),
-    POP_IN("Pop-in"),
-    FADE("Fade"),
-    SLIDE_UP("Slide-up"),
-    TYPEWRITER("Typewriter"),
-    WORD_BOUNCE("Bounce")
+enum class CaptionAnimation(val displayName: String, val subtitle: String = "") {
+    NONE("None", "Static crisp text"),
+    SMOOTH_RISE("Smooth Rise", "Silky eased glide up"),
+    SOFT_ZOOM("Soft Zoom", "Gentle breathing zoom-in"),
+    POP_IN("Pop-in", "Punchy spring pop"),
+    FADE("Fade", "Clean cinema dissolve"),
+    SLIDE_UP("Slide-up", "Fast vertical lift"),
+    TYPEWRITER("Typewriter", "Letter-by-letter reveal"),
+    WORD_BOUNCE("Bounce", "Active word lift"),
+    WAVE("Wave", "Smooth flowing ripple")
 }
 
 enum class CaptionPosition(val displayName: String, val offsetY: Float) {
@@ -68,8 +71,12 @@ data class Style(
     val boxColor: String? = null,
     val underline: Boolean = false,
     val glow: Boolean = false,
+    val glowColor: String? = null,
+    val glowIntensity: Float = 0.65f,
+    val rotationDeg: Float = 0f,
+    val rotationLocked: Boolean = false,
     val animation: CaptionAnimation? = null,
-    val animationDurationMs: Long = 280L
+    val animationDurationMs: Long = 380L
 ) {
     val hasGradient: Boolean
         get() = !gradientStart.isNullOrBlank() && !gradientEnd.isNullOrBlank()
@@ -179,18 +186,90 @@ fun Color.toHexString(includeAlpha: Boolean = true): String {
 }
 
 fun formatTimestampMmSs(ms: Long): String {
-    val totalSeconds = (ms.coerceAtLeast(0L) / 1000L)
+    val safeMs = if (ms < 0L) 0L else ms
+    val totalSeconds = safeMs / 1000L
     val minutes = totalSeconds / 60L
     val seconds = totalSeconds % 60L
     return String.format(Locale.US, "%02d:%02d", minutes, seconds)
 }
 
 fun formatTimestampDetailed(ms: Long): String {
-    val clamped = ms.coerceAtLeast(0L)
-    val minutes = (clamped / 60000L)
-    val seconds = (clamped % 60000L) / 1000L
+    val clamped = if (ms < 0L) 0L else ms
+    val minutes = clamped / 60_000L
+    val seconds = (clamped % 60_000L) / 1000L
     val tenths = (clamped % 1000L) / 100L
     return String.format(Locale.US, "%02d:%02d.%d", minutes, seconds, tenths)
+}
+
+fun formatSrtTimestamp(ms: Long): String {
+    val clamped = if (ms < 0L) 0L else ms
+    val hours = clamped / 3_600_000L
+    val minutes = (clamped % 3_600_000L) / 60_000L
+    val seconds = (clamped % 60_000L) / 1000L
+    val millis = clamped % 1000L
+    return String.format(Locale.US, "%02d:%02d:%02d,%03d", hours, minutes, seconds, millis)
+}
+
+fun normalizeRotationDeg(deg: Float): Float {
+    if (!deg.isFinite()) return 0f
+    var r = deg % 360f
+    if (r > 180f) r -= 360f
+    if (r < -180f) r += 360f
+    return r
+}
+
+fun snapRotationAngle(deg: Float, thresholdDeg: Float = 4f): Pair<Float, Boolean> {
+    val normalized = normalizeRotationDeg(deg)
+    val targets = floatArrayOf(-180f, -135f, -90f, -45f, 0f, 45f, 90f, 135f, 180f)
+    for (t in targets) {
+        if (kotlin.math.abs(normalized - t) <= thresholdDeg) {
+            return (if (t == -180f) 180f else t) to true
+        }
+    }
+    return normalized to false
+}
+
+fun sanitizeSegmentTimings(segments: List<Segment>, maxDurationMs: Long = Long.MAX_VALUE): List<Segment> {
+    if (segments.isEmpty()) return emptyList()
+    val ceiling = if (maxDurationMs > 0L && maxDurationMs != Long.MAX_VALUE) maxDurationMs else Long.MAX_VALUE
+    var prevSegEnd = 0L
+    return segments
+        .filter { it.words.isNotEmpty() }
+        .sortedBy { it.start.coerceAtLeast(0L) }
+        .map { seg ->
+            val rawSegStart = seg.start.coerceAtLeast(0L)
+            val safeSegStart = rawSegStart.coerceAtLeast(prevSegEnd)
+            val rawSegEnd = seg.end.coerceAtLeast(safeSegStart + 150L)
+            val safeSegEnd = if (ceiling < Long.MAX_VALUE) {
+                rawSegEnd.coerceAtMost(ceiling.coerceAtLeast(safeSegStart + 100L))
+            } else rawSegEnd
+
+            val count = seg.words.size
+            val totalSpan = (safeSegEnd - safeSegStart).coerceAtLeast(count * 80L)
+            var cursor = safeSegStart
+            val sanitizedWords = seg.words.mapIndexed { idx, w ->
+                val rawStart = w.start.coerceIn(safeSegStart, safeSegEnd)
+                val rawEnd = w.end.coerceIn(rawStart, safeSegEnd)
+                val valid = w.start >= 0L && w.end > w.start && rawStart >= cursor
+                if (valid && count > 1 && idx < count - 1) {
+                    val end = rawEnd.coerceAtLeast(rawStart + 60L)
+                    cursor = end
+                    w.copy(start = rawStart, end = end)
+                } else {
+                    val remainingWords = (count - idx).coerceAtLeast(1)
+                    val remainingSpan = (safeSegEnd - cursor).coerceAtLeast(remainingWords * 60L)
+                    val step = (remainingSpan / remainingWords).coerceAtLeast(60L)
+                    val ws = cursor
+                    val we = if (idx == count - 1) safeSegEnd.coerceAtLeast(ws + 60L) else ws + step
+                    cursor = we
+                    w.copy(start = ws, end = we)
+                }
+            }
+            val finalStart = sanitizedWords.first().start
+            val finalEnd = sanitizedWords.last().end.coerceAtLeast(finalStart + 100L)
+            prevSegEnd = finalEnd
+            seg.copy(start = finalStart, end = finalEnd, words = sanitizedWords)
+        }
 }
 
 fun effectiveStyleFor(word: Word, globalStyle: Style): Style = word.style ?: globalStyle

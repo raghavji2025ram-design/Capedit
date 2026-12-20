@@ -153,16 +153,23 @@ object CaptionExporter {
         sb.appendLine("[Events]")
         sb.appendLine("Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text")
 
-        for (seg in project.segments.sortedBy { it.start }) {
+        for (seg in project.segments.sortedBy { it.start.coerceAtLeast(0L) }) {
             if (seg.words.isEmpty()) continue
+            val safeStart = seg.start.coerceAtLeast(0L)
+            val safeEnd = seg.end.coerceAtLeast(safeStart + 100L)
+            val assRot = -g.rotationDeg // ASS rotation is CCW-positive
+            val rotTag = if (kotlin.math.abs(assRot) > 0.1f) String.format(Locale.US, "\\frz%.1f", assRot) else ""
+            val blurTag = if (g.glow) String.format(Locale.US, "\\blur%.1f", 3.5f * g.glowIntensity.coerceIn(0.2f, 1.5f)) else ""
+            val animDur = seg.animationDurationMs.coerceIn(100L, 1500L)
             val animTag = when (seg.animation) {
-                CaptionAnimation.FADE -> "\\pos($posX,$posY)\\fad(${seg.animationDurationMs},120)"
-                CaptionAnimation.POP_IN -> "\\pos($posX,$posY)\\fscx60\\fscy60\\t(0,${seg.animationDurationMs},\\fscx100\\fscy100)"
-                CaptionAnimation.SLIDE_UP -> "\\move($posX,${posY + 42},$posX,$posY,0,${seg.animationDurationMs})\\fad(${(seg.animationDurationMs / 2).coerceAtLeast(80L)},0)"
+                CaptionAnimation.FADE -> "\\pos($posX,$posY)\\fad($animDur,120)"
+                CaptionAnimation.POP_IN -> "\\pos($posX,$posY)\\fscx60\\fscy60\\t(0,$animDur,\\fscx100\\fscy100)"
+                CaptionAnimation.SOFT_ZOOM -> "\\pos($posX,$posY)\\fscx86\\fscy86\\fad(${(animDur / 2).coerceAtLeast(80L)},0)\\t(0,$animDur,\\fscx100\\fscy100)"
+                CaptionAnimation.SMOOTH_RISE, CaptionAnimation.SLIDE_UP -> "\\move($posX,${posY + 42},$posX,$posY,0,$animDur)\\fad(${(animDur / 2).coerceAtLeast(80L)},0)"
                 else -> "\\pos($posX,$posY)"
             }
             val lineText = buildString {
-                append("{\\an5$animTag}")
+                append("{\\an5$animTag$rotTag$blurTag}")
                 seg.words.forEachIndexed { idx, w ->
                     if (idx > 0) append(" ")
                     val escaped = escapeAssText(w.visibleText)
@@ -171,7 +178,8 @@ object CaptionExporter {
                         val c = argbToAssColor(parseHexColorInt(st.gradientStart ?: st.textColor, Color.WHITE))
                         val oc = argbToAssColor(parseHexColorInt(st.outlineColor, Color.BLACK))
                         val fs = (st.size * 2.8f).toInt().coerceIn(28, 180)
-                        append("{\\fn${st.fontFamily}\\fs$fs\\b${if (st.bold) 1 else 0}\\i${if (st.italic) 1 else 0}\\u${if (st.underline) 1 else 0}\\1c$c\\3c$oc\\bord${st.outlineWidth.toInt()}}")
+                        val wBlur = if (st.glow) String.format(Locale.US, "\\blur%.1f", 3.5f * st.glowIntensity.coerceIn(0.2f, 1.5f)) else ""
+                        append("{\\fn${st.fontFamily}\\fs$fs\\b${if (st.bold) 1 else 0}\\i${if (st.italic) 1 else 0}\\u${if (st.underline) 1 else 0}\\1c$c\\3c$oc\\bord${st.outlineWidth.toInt()}$wBlur}")
                         append(escaped)
                         append("{\\r}")
                     } else {
@@ -179,8 +187,7 @@ object CaptionExporter {
                     }
                 }
             }
-            val safeEnd = seg.end.coerceAtLeast(seg.start + 100L)
-            sb.appendLine("Dialogue: 0,${formatAssTime(seg.start)},${formatAssTime(safeEnd)},Default,,0,0,0,,$lineText")
+            sb.appendLine("Dialogue: 0,${formatAssTime(safeStart)},${formatAssTime(safeEnd)},Default,,0,0,0,,$lineText")
         }
         return sb.toString()
     }

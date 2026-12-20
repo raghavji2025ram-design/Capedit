@@ -1,0 +1,974 @@
+package com.example.ui.components
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.FormatBold
+import androidx.compose.material.icons.outlined.FormatItalic
+import androidx.compose.material.icons.outlined.FormatUnderlined
+import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.Subtitles
+import androidx.compose.material.icons.outlined.TextFields
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.rounded.AutoFixHigh
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.LockOpen
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Subtitles
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.data.model.CaptionAnimation
+import com.example.data.model.CaptionPosition
+import com.example.data.model.CustomFont
+import com.example.data.model.Project
+import com.example.data.model.Segment
+import com.example.data.model.Style
+import com.example.data.model.Word
+import com.example.data.model.formatTimestampDetailed
+import com.example.data.model.parseHexColor
+import com.example.data.model.snapRotationAngle
+import com.example.media.FontManager
+import com.example.ui.theme.CapAccentCyan
+import com.example.ui.theme.CapActiveSegment
+import com.example.ui.theme.CapBackground
+import com.example.ui.theme.CapChip
+import com.example.ui.theme.CapDanger
+import com.example.ui.theme.CapDivider
+import com.example.ui.theme.CapHandle
+import com.example.ui.theme.CapSelectionYellow
+import com.example.ui.theme.CapSheet
+import com.example.ui.theme.CapSuccess
+import com.example.ui.theme.CapSurfaceElevated
+import com.example.ui.theme.CapTextDisabled
+import com.example.ui.theme.CapTextPrimary
+import com.example.ui.theme.CapTextSecondary
+import com.example.ui.theme.CapTextTimestamp
+import com.example.ui.theme.JetBrainsMonoFontFamily
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+enum class StudioTab(val label: String) {
+    CAPTIONS("Captions"),
+    STYLE("Style"),
+    MOTION("Motion"),
+    ROTATE("Rotate")
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun StudioCaptionsTab(
+    project: Project,
+    playbackMs: Long,
+    isPlaying: Boolean,
+    selectedSegmentId: String?,
+    selectedWordIds: Set<String>,
+    onAddSegment: () -> Unit,
+    onImportSrt: () -> Unit,
+    onFixTimecodes: () -> Unit,
+    onOpenRetranscribe: () -> Unit,
+    onAutoHighlight: () -> Unit,
+    onSelectSegment: (Segment) -> Unit,
+    onEditSegment: (Segment) -> Unit,
+    onAdjustSegmentTiming: (Segment) -> Unit,
+    onDeleteSegment: (Segment) -> Unit,
+    onWordClick: (Word) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val listState = rememberLazyListState()
+    val activeIdx = project.segments.indexOfFirst { playbackMs in it.start..it.end }
+
+    LaunchedEffect(activeIdx, isPlaying) {
+        if (isPlaying && activeIdx >= 0) {
+            listState.animateScrollToItem(activeIdx)
+        }
+    }
+
+    Column(modifier = modifier.fillMaxSize()) {
+        // Quick Action Pill Row
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            QuickStudioPill(Icons.Outlined.Add, "Add cue", CapSelectionYellow, onAddSegment, "add_cue_button")
+            QuickStudioPill(Icons.Outlined.Subtitles, "Import SRT", CapAccentCyan, onImportSrt, "import_srt_editor_button")
+            QuickStudioPill(Icons.Outlined.Schedule, "Fix timing", CapTextPrimary, onFixTimecodes, "fix_timing_button")
+            QuickStudioPill(Icons.Outlined.AutoAwesome, "Auto AI", CapTextPrimary, onOpenRetranscribe, "retranscribe_button")
+            if (project.segments.isNotEmpty()) {
+                QuickStudioPill(Icons.Rounded.AutoFixHigh, "AI Highlight", CapSelectionYellow, onAutoHighlight, "ai_highlight_button")
+            }
+        }
+
+        if (project.segments.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(Icons.Rounded.Subtitles, contentDescription = null, tint = CapAccentCyan, modifier = Modifier.size(34.dp))
+                    Text("No captions on timeline", color = CapTextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                    Text(
+                        "Import an .srt file offline, tap Add cue at ${formatTimestampDetailed(playbackMs)}, or run Auto AI.",
+                        color = CapTextSecondary,
+                        fontSize = 12.sp,
+                        textAlign = TextAlign.Center
+                    )
+                    Button(
+                        onClick = onImportSrt,
+                        colors = ButtonDefaults.buttonColors(containerColor = CapAccentCyan, contentColor = CapBackground),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(Icons.Outlined.Subtitles, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Import .SRT file", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        } else {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                itemsIndexed(project.segments, key = { _, seg -> seg.id }) { idx, seg ->
+                    val isActive = idx == activeIdx
+                    val isSelected = seg.id == selectedSegmentId
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(
+                                when {
+                                    isSelected -> CapActiveSegment
+                                    isActive -> Color(0xFF1A2935)
+                                    else -> CapSurfaceElevated
+                                }
+                            )
+                            .border(
+                                width = if (isSelected || isActive) 1.2.dp else 1.dp,
+                                color = when {
+                                    isSelected -> CapSelectionYellow
+                                    isActive -> CapAccentCyan
+                                    else -> CapDivider
+                                },
+                                shape = RoundedCornerShape(14.dp)
+                            )
+                            .clickable { onSelectSegment(seg) }
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = "${formatTimestampDetailed(seg.start)} → ${formatTimestampDetailed(seg.end)}",
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontSize = 10.sp,
+                                    color = if (isSelected) CapSelectionYellow else CapAccentCyan,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(CapBackground)
+                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                                Text(
+                                    text = "#${idx + 1}",
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontSize = 10.sp,
+                                    color = CapTextTimestamp
+                                )
+                            }
+                            Row {
+                                IconButton(
+                                    onClick = { onEditSegment(seg) },
+                                    modifier = Modifier.size(34.dp)
+                                ) {
+                                    Icon(Icons.Outlined.Edit, contentDescription = "Edit cue text", tint = CapTextSecondary, modifier = Modifier.size(16.dp))
+                                }
+                                IconButton(
+                                    onClick = { onAdjustSegmentTiming(seg) },
+                                    modifier = Modifier.size(34.dp)
+                                ) {
+                                    Icon(Icons.Outlined.Schedule, contentDescription = "Edit cue timing", tint = CapTextSecondary, modifier = Modifier.size(16.dp))
+                                }
+                                IconButton(
+                                    onClick = { onDeleteSegment(seg) },
+                                    modifier = Modifier.size(34.dp)
+                                ) {
+                                    Icon(Icons.Outlined.DeleteOutline, contentDescription = "Delete cue", tint = CapDanger, modifier = Modifier.size(16.dp))
+                                }
+                            }
+                        }
+
+                        if (isSelected) {
+                            // Expanded word chips for word-level highlighting
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                seg.words.forEach { w ->
+                                    val wordSelected = w.id in selectedWordIds
+                                    val isPlayingWord = isActive && playbackMs in w.start..w.end
+                                    Text(
+                                        text = w.visibleText,
+                                        fontSize = 13.sp,
+                                        fontWeight = if (isPlayingWord) FontWeight.Bold else FontWeight.Medium,
+                                        color = CapTextPrimary,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(if (isPlayingWord) Color(0xFF33445F) else CapChip)
+                                            .border(
+                                                1.dp,
+                                                if (wordSelected) CapSelectionYellow else Color.Transparent,
+                                                RoundedCornerShape(8.dp)
+                                            )
+                                            .clickable { onWordClick(w) }
+                                            .padding(horizontal = 9.dp, vertical = 5.dp)
+                                    )
+                                }
+                            }
+                        } else {
+                            Text(
+                                text = seg.words.joinToString(" ") { it.visibleText },
+                                fontSize = 14.sp,
+                                color = CapTextPrimary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun StudioStyleTab(
+    style: Style,
+    fonts: List<CustomFont>,
+    applyToSelectedOnly: Boolean,
+    selectedWordCount: Int,
+    onToggleScope: (Boolean) -> Unit,
+    onUpdateStyle: ((Style) -> Style) -> Unit,
+    onImportFont: () -> Unit,
+    onDeleteFont: (CustomFont) -> Unit,
+    onOpenColorPicker: (ColorTarget, Style) -> Unit,
+    onOpenGlowColorPicker: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        // Scope selector when words are selected
+        if (selectedWordCount > 0) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(CapBackground)
+                    .padding(3.dp)
+            ) {
+                ScopeTabButton("All captions", !applyToSelectedOnly, Modifier.weight(1f)) { onToggleScope(false) }
+                ScopeTabButton("Selected ($selectedWordCount)", applyToSelectedOnly, Modifier.weight(1f)) { onToggleScope(true) }
+            }
+        }
+
+        // ---- Fonts + Custom Font Import ----
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text("Font family", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = CapTextSecondary)
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(CapAccentCyan.copy(alpha = 0.16f))
+                    .border(1.dp, CapAccentCyan.copy(alpha = 0.6f), RoundedCornerShape(50))
+                    .clickable(onClick = onImportFont)
+                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                    .testTag("studio_import_font_button"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Icon(Icons.Outlined.Add, contentDescription = null, tint = CapAccentCyan, modifier = Modifier.size(14.dp))
+                Text("Import .TTF / .OTF", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = CapAccentCyan)
+            }
+        }
+
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(fonts, key = { it.id }) { font ->
+                val selected = style.fontFamily == font.familyName
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (selected) CapSelectionYellow else CapSurfaceElevated)
+                        .border(1.dp, if (selected) CapSelectionYellow else CapDivider, RoundedCornerShape(12.dp))
+                        .clickable { onUpdateStyle { it.copy(fontFamily = font.familyName) } }
+                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = font.familyName,
+                        fontFamily = FontManager.getComposeFontFamily(font.familyName),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (selected) CapBackground else CapTextPrimary
+                    )
+                    if (!font.isBundled) {
+                        Icon(
+                            Icons.Outlined.DeleteOutline,
+                            contentDescription = "Remove custom font",
+                            tint = if (selected) CapBackground else CapDanger,
+                            modifier = Modifier
+                                .size(15.dp)
+                                .clickable { onDeleteFont(font) }
+                        )
+                    }
+                }
+            }
+        }
+
+        // ---- Size + Bold / Italic / Underline ----
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    "Size ${style.size.roundToInt()}sp",
+                    fontFamily = JetBrainsMonoFontFamily,
+                    fontSize = 11.sp,
+                    color = CapTextSecondary
+                )
+                Slider(
+                    value = style.size.coerceIn(12f, 44f),
+                    onValueChange = { sz -> onUpdateStyle { it.copy(size = sz) } },
+                    valueRange = 12f..44f,
+                    colors = SliderDefaults.colors(thumbColor = CapSelectionYellow, activeTrackColor = CapSelectionYellow)
+                )
+            }
+            StyleToggleButton(Icons.Outlined.FormatBold, "Bold", style.bold) { onUpdateStyle { it.copy(bold = !it.bold) } }
+            StyleToggleButton(Icons.Outlined.FormatItalic, "Italic", style.italic) { onUpdateStyle { it.copy(italic = !it.italic) } }
+            StyleToggleButton(Icons.Outlined.FormatUnderlined, "Underline", style.underline) { onUpdateStyle { it.copy(underline = !it.underline) } }
+        }
+
+        // ---- Color Swatch Triggers ----
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            ColorActionCard(
+                label = if (style.hasGradient) "Gradient" else "Text color",
+                colorHex = style.gradientStart ?: style.textColor,
+                secondaryHex = style.gradientEnd,
+                modifier = Modifier.weight(1f),
+                onClick = { onOpenColorPicker(ColorTarget.TEXT, style) }
+            )
+            ColorActionCard(
+                label = "Outline",
+                colorHex = style.outlineColor,
+                modifier = Modifier.weight(1f),
+                onClick = { onOpenColorPicker(ColorTarget.OUTLINE, style) }
+            )
+            ColorActionCard(
+                label = "Box BG",
+                colorHex = style.boxColor ?: "#00000000",
+                modifier = Modifier.weight(1f),
+                onClick = { onOpenColorPicker(ColorTarget.BOX, style) }
+            )
+        }
+
+        // ---- Outline & Shadow ----
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    "Outline ${String.format("%.1f", style.outlineWidth)}",
+                    fontFamily = JetBrainsMonoFontFamily,
+                    fontSize = 11.sp,
+                    color = CapTextSecondary
+                )
+                Slider(
+                    value = style.outlineWidth.coerceIn(0f, 7f),
+                    onValueChange = { w -> onUpdateStyle { it.copy(outlineWidth = w) } },
+                    valueRange = 0f..7f,
+                    colors = SliderDefaults.colors(thumbColor = CapTextPrimary, activeTrackColor = CapAccentCyan)
+                )
+            }
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("Shadow", fontSize = 11.sp, color = CapTextSecondary)
+                Switch(
+                    checked = style.shadow,
+                    onCheckedChange = { on -> onUpdateStyle { it.copy(shadow = on) } },
+                    colors = SwitchDefaults.colors(checkedThumbColor = CapBackground, checkedTrackColor = CapAccentCyan)
+                )
+            }
+        }
+
+        // ---- GLOW Controls Card ----
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(CapSurfaceElevated)
+                .border(1.dp, if (style.glow) CapSelectionYellow.copy(alpha = 0.6f) else CapDivider, RoundedCornerShape(14.dp))
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(16.dp)
+                            .clip(CircleShape)
+                            .background(parseHexColor(style.glowColor ?: style.gradientStart ?: style.textColor, CapSelectionYellow))
+                            .border(1.dp, Color.White, CircleShape)
+                            .clickable(onClick = onOpenGlowColorPicker)
+                    )
+                    Column {
+                        Text("Text Glow", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = CapTextPrimary)
+                        Text("Multi-layer luminous neon halo", fontSize = 11.sp, color = CapTextTimestamp)
+                    }
+                }
+                Switch(
+                    checked = style.glow,
+                    onCheckedChange = { on -> onUpdateStyle { it.copy(glow = on) } },
+                    colors = SwitchDefaults.colors(checkedThumbColor = CapBackground, checkedTrackColor = CapSelectionYellow)
+                )
+            }
+
+            if (style.glow) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "Glow intensity ${(style.glowIntensity * 100).roundToInt()}%",
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontSize = 11.sp,
+                            color = CapSelectionYellow
+                        )
+                        Slider(
+                            value = style.glowIntensity.coerceIn(0.2f, 1.5f),
+                            onValueChange = { gi -> onUpdateStyle { it.copy(glowIntensity = gi) } },
+                            valueRange = 0.2f..1.5f,
+                            colors = SliderDefaults.colors(thumbColor = CapSelectionYellow, activeTrackColor = CapSelectionYellow)
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = onOpenGlowColorPicker,
+                        border = BorderStroke(1.dp, CapHandle),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text("Color", fontSize = 12.sp, color = CapTextPrimary)
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun StudioMotionTab(
+    currentAnimation: CaptionAnimation,
+    durationMs: Long,
+    onSelectAnimation: (CaptionAnimation, Long) -> Unit,
+    onPreviewAnimation: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column {
+                Text("Smooth base animation", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = CapTextPrimary)
+                Text("Applies smoothly in preview & exported MP4", fontSize = 11.sp, color = CapTextTimestamp)
+            }
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(CapSelectionYellow)
+                    .clickable(onClick = onPreviewAnimation)
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                    .testTag("preview_animation_button"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = CapBackground, modifier = Modifier.size(16.dp))
+                Text("Preview", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = CapBackground)
+            }
+        }
+
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            maxItemsInEachRow = 3
+        ) {
+            CaptionAnimation.entries.forEach { anim ->
+                val selected = currentAnimation == anim
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (selected) CapActiveSegment else CapSurfaceElevated)
+                        .border(
+                            width = if (selected) 1.5.dp else 1.dp,
+                            color = if (selected) CapAccentCyan else CapDivider,
+                            shape = RoundedCornerShape(12.dp)
+                        )
+                        .clickable { onSelectAnimation(anim, durationMs) }
+                        .padding(horizontal = 8.dp, vertical = 10.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        anim.displayName,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (selected) CapAccentCyan else CapTextPrimary,
+                        maxLines = 1
+                    )
+                    Text(
+                        anim.subtitle,
+                        fontSize = 9.sp,
+                        color = CapTextTimestamp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(CapSurfaceElevated)
+                .border(1.dp, CapDivider, RoundedCornerShape(14.dp))
+                .padding(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text("Motion smoothness / speed", fontSize = 12.sp, color = CapTextSecondary)
+                Text(
+                    "${durationMs}ms",
+                    fontFamily = JetBrainsMonoFontFamily,
+                    fontSize = 12.sp,
+                    color = CapAccentCyan,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+            Slider(
+                value = durationMs.toFloat().coerceIn(150f, 1200f),
+                onValueChange = { onSelectAnimation(currentAnimation, it.toLong()) },
+                valueRange = 150f..1200f,
+                colors = SliderDefaults.colors(thumbColor = CapAccentCyan, activeTrackColor = CapAccentCyan)
+            )
+        }
+        Spacer(Modifier.height(10.dp))
+    }
+}
+
+@Composable
+fun StudioRotateTab(
+    rotationDeg: Float,
+    rotationLocked: Boolean,
+    positionPreset: CaptionPosition,
+    onBeginRotate: () -> Unit,
+    onChangeRotation: (Float) -> Unit,
+    onSnapRotation: (Float) -> Unit,
+    onToggleLock: () -> Unit,
+    onResetRotation: () -> Unit,
+    onSelectPosition: (CaptionPosition) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val (_, isCardinal) = snapRotationAngle(rotationDeg, thresholdDeg = 0.6f)
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        // ---- Angle Verification & Lock Card ----
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(CapSurfaceElevated)
+                .border(
+                    width = 1.5.dp,
+                    color = when {
+                        rotationLocked -> CapAccentCyan
+                        isCardinal -> CapSuccess.copy(alpha = 0.7f)
+                        else -> CapSelectionYellow.copy(alpha = 0.65f)
+                    },
+                    shape = RoundedCornerShape(16.dp)
+                )
+                .padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(
+                    text = "${if (rotationDeg > 0.4f) "+" else ""}${rotationDeg.roundToInt()}°",
+                    fontFamily = JetBrainsMonoFontFamily,
+                    fontSize = 26.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (rotationLocked) CapAccentCyan else CapTextPrimary
+                )
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Icon(
+                        imageVector = if (rotationLocked) Icons.Rounded.Lock else Icons.Rounded.CheckCircle,
+                        contentDescription = null,
+                        tint = if (rotationLocked) CapAccentCyan else if (isCardinal) CapSuccess else CapSelectionYellow,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = when {
+                            rotationLocked -> "Angle locked & fixed"
+                            abs(rotationDeg) <= 0.6f -> "Level (0° aligned)"
+                            isCardinal -> "Snapped cleanly"
+                            else -> "Custom angle (verify on video)"
+                        },
+                        fontSize = 11.sp,
+                        color = CapTextSecondary
+                    )
+                }
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = onToggleLock,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (rotationLocked) CapAccentCyan else CapSelectionYellow,
+                        contentColor = CapBackground
+                    ),
+                    modifier = Modifier.testTag("lock_rotation_button")
+                ) {
+                    Icon(
+                        imageVector = if (rotationLocked) Icons.Rounded.LockOpen else Icons.Rounded.Lock,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(if (rotationLocked) "Unlock" else "Fix & Lock", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+
+        // ---- Rotation Slider ----
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Fine rotate (-180° to +180°)", fontSize = 12.sp, color = CapTextSecondary)
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(onClick = onResetRotation)
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(Icons.Rounded.Refresh, contentDescription = "Reset rotation", tint = CapTextSecondary, modifier = Modifier.size(14.dp))
+                    Text("Reset 0°", fontSize = 11.sp, color = CapTextSecondary)
+                }
+            }
+            Slider(
+                value = rotationDeg.coerceIn(-180f, 180f),
+                enabled = !rotationLocked,
+                onValueChange = { raw ->
+                    val (snapped, _) = snapRotationAngle(raw, thresholdDeg = 3.5f)
+                    onChangeRotation(snapped)
+                },
+                onValueChangeFinished = { },
+                valueRange = -180f..180f,
+                colors = SliderDefaults.colors(
+                    thumbColor = CapSelectionYellow,
+                    activeTrackColor = CapSelectionYellow,
+                    disabledThumbColor = CapAccentCyan,
+                    disabledActiveTrackColor = CapAccentCyan.copy(alpha = 0.5f)
+                )
+            )
+        }
+
+        // ---- Quick Angle Snap Presets ----
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            listOf(-90f, -45f, 0f, 45f, 90f).forEach { deg ->
+                val isMatch = abs(rotationDeg - deg) <= 0.6f
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (isMatch) CapAccentCyan else CapSurfaceElevated)
+                        .border(1.dp, if (isMatch) CapAccentCyan else CapDivider, RoundedCornerShape(10.dp))
+                        .clickable(enabled = !rotationLocked) {
+                            onBeginRotate()
+                            onSnapRotation(deg)
+                        }
+                        .padding(vertical = 10.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "${if (deg > 0) "+" else ""}${deg.toInt()}°",
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = when {
+                            isMatch -> CapBackground
+                            rotationLocked -> CapTextDisabled
+                            else -> CapTextPrimary
+                        }
+                    )
+                }
+            }
+        }
+
+        // ---- Position Presets ----
+        Text("Vertical position", fontSize = 12.sp, color = CapTextSecondary)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            listOf(CaptionPosition.TOP, CaptionPosition.MIDDLE, CaptionPosition.BOTTOM).forEach { pos ->
+                val active = positionPreset == pos
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (active) CapActiveSegment else CapSurfaceElevated)
+                        .border(1.dp, if (active) CapSelectionYellow else CapDivider, RoundedCornerShape(10.dp))
+                        .clickable { onSelectPosition(pos) }
+                        .padding(vertical = 10.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        pos.displayName,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (active) CapSelectionYellow else CapTextPrimary
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+    }
+}
+
+@Composable
+private fun QuickStudioPill(
+    icon: ImageVector,
+    label: String,
+    tint: Color,
+    onClick: () -> Unit,
+    testTag: String
+) {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(CapSurfaceElevated)
+            .border(1.dp, CapDivider, RoundedCornerShape(50))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 8.dp)
+            .testTag(testTag),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(16.dp))
+        Text(label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = CapTextPrimary)
+    }
+}
+
+@Composable
+private fun ScopeTabButton(
+    label: String,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(9.dp))
+            .background(if (selected) CapActiveSegment else Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(vertical = 8.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            label,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = if (selected) CapSelectionYellow else CapTextSecondary
+        )
+    }
+}
+
+@Composable
+private fun StyleToggleButton(
+    icon: ImageVector,
+    label: String,
+    active: Boolean,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .size(44.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (active) CapSelectionYellow else CapSurfaceElevated)
+            .border(1.dp, if (active) CapSelectionYellow else CapDivider, RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(icon, contentDescription = label, tint = if (active) CapBackground else CapTextPrimary, modifier = Modifier.size(20.dp))
+    }
+}
+
+@Composable
+private fun ColorActionCard(
+    label: String,
+    colorHex: String,
+    secondaryHex: String? = null,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(CapSurfaceElevated)
+            .border(1.dp, CapDivider, RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(20.dp)
+                .clip(CircleShape)
+                .then(
+                    if (!secondaryHex.isNullOrBlank()) {
+                        Modifier.background(
+                            Brush.linearGradient(
+                                listOf(parseHexColor(colorHex, Color.White), parseHexColor(secondaryHex, CapSelectionYellow))
+                            )
+                        )
+                    } else {
+                        Modifier.background(parseHexColor(colorHex, Color.White))
+                    }
+                )
+                .border(1.dp, Color.White.copy(alpha = 0.6f), CircleShape)
+        )
+        Text(label, fontSize = 11.sp, color = CapTextPrimary, fontWeight = FontWeight.Medium, maxLines = 1)
+    }
+}

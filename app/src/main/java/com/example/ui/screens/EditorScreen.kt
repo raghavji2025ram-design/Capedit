@@ -1,24 +1,12 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -33,37 +21,25 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Redo
 import androidx.compose.material.icons.automirrored.rounded.Undo
-import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.AutoFixHigh
-import androidx.compose.material.icons.outlined.CallSplit
-import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.Merge
-import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.Animation
+import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.Subtitles
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloseFullscreen
-import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.OpenInFull
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.RotateRight
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
@@ -73,7 +49,6 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -83,14 +58,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.model.CaptionAnimation
 import com.example.data.model.CaptionLanguage
 import com.example.data.model.CaptionPacing
 import com.example.data.model.CaptionPosition
@@ -104,46 +79,42 @@ import com.example.data.model.Style
 import com.example.data.model.TranscriptionOptions
 import com.example.data.model.Word
 import com.example.data.model.formatTimestampDetailed
-import com.example.data.model.formatTimestampMmSs
-import com.example.data.model.parseHexColor
 import com.example.media.ExportResult
 import com.example.ui.components.CaptionOverlay
+import com.example.ui.components.CaptionTimeline
 import com.example.ui.components.ColorPickerSheet
 import com.example.ui.components.ColorTarget
 import com.example.ui.components.ExportSheet
 import com.example.ui.components.EyedropperOverlay
-import com.example.ui.components.GlobalStyleSheet
-import com.example.ui.components.HighlightStylePanel
+import com.example.ui.components.StudioCaptionsTab
+import com.example.ui.components.StudioMotionTab
+import com.example.ui.components.StudioRotateTab
+import com.example.ui.components.StudioStyleTab
+import com.example.ui.components.StudioTab
 import com.example.ui.components.VideoPlayerSurface
+import com.example.ui.theme.CapAccentCyan
 import com.example.ui.theme.CapActiveSegment
 import com.example.ui.theme.CapBackground
 import com.example.ui.theme.CapChip
-import com.example.ui.theme.CapDanger
 import com.example.ui.theme.CapDivider
-import com.example.ui.theme.CapHandle
-import com.example.ui.theme.CapPillActiveBg
-import com.example.ui.theme.CapPillActiveText
-import com.example.ui.theme.CapPillToggleBg
 import com.example.ui.theme.CapSelectionYellow
 import com.example.ui.theme.CapSheet
 import com.example.ui.theme.CapTextDisabled
 import com.example.ui.theme.CapTextPrimary
 import com.example.ui.theme.CapTextSecondary
 import com.example.ui.theme.CapTextTimestamp
-import com.example.ui.theme.CapToolbarCircle
-import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.viewmodel.ExportUiState
 
 private data class ActiveColorPickerState(
     val target: ColorTarget,
-    val isGlobal: Boolean,
+    val isGlow: Boolean = false,
+    val isSelectedOnly: Boolean = false,
     val initialHex: String,
     val gradientStart: String?,
     val gradientEnd: String?,
     val gradientAngle: Float
 )
 
-@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 fun EditorScreen(
     project: Project,
@@ -169,25 +140,25 @@ fun EditorScreen(
     onExitFullscreen: () -> Unit,
     onUndo: () -> Unit,
     onRedo: () -> Unit,
-    onSetMode: (EditorMode) -> Unit,
     onWordTapped: (Word) -> Unit,
-    onToggleWordSelection: (Word) -> Unit,
-    onSelectWordRange: (String, String) -> Unit,
-    onClearSelection: () -> Unit,
-    onUpdateWordText: (String, String) -> Unit,
-    onUpdateWordDisplayOverride: (Set<String>, String?) -> Unit,
-    onUpdateWordTiming: (String, Long, Long) -> Unit,
-    onDeleteSelectedWords: () -> Unit,
-    onSplitSegmentAtWord: (String) -> Unit,
-    onMergeSegmentWithNext: (String) -> Unit,
+    onSelectSegment: (Segment) -> Unit,
+    onTrimSegmentStart: (String) -> Unit,
+    onUpdateSegmentTiming: (String, Long, Long) -> Unit,
+    onUpdateSegmentText: (String, String) -> Unit,
+    onDeleteSegment: (String) -> Unit,
     onAddManualWord: (String) -> Unit,
     onApplyStyleToSelected: ((Style) -> Style) -> Unit,
-    onClearHighlightSelected: () -> Unit,
     onUpdateGlobalStyle: ((Style) -> Style) -> Unit,
     onSelectPositionPreset: (CaptionPosition) -> Unit,
     onBeginBoxDrag: () -> Unit,
     onUpdateBoxOffset: (Float, Float) -> Unit,
-    onApplyAnimationAll: (com.example.data.model.CaptionAnimation, Long) -> Unit,
+    onBeginRotationDrag: () -> Unit,
+    onUpdateGlobalRotation: (Float) -> Unit,
+    onSetGlobalRotationImmediate: (Float) -> Unit,
+    onToggleRotationLock: () -> Unit,
+    onResetRotation: () -> Unit,
+    onApplyAnimationAll: (CaptionAnimation, Long) -> Unit,
+    onImportSrt: () -> Unit,
     onAutoHighlight: () -> Unit,
     onRebalanceSegments: () -> Unit,
     onReTranscribe: (TranscriptionOptions) -> Unit,
@@ -202,37 +173,30 @@ fun EditorScreen(
     onResetExportState: () -> Unit,
     onShareExport: (ExportResult) -> Unit
 ) {
-    var sheetWeight by remember { mutableFloatStateOf(0.50f) }
-    var showGlobalStyleSheet by remember { mutableStateOf(false) }
+    var activeTab by remember { mutableStateOf(StudioTab.CAPTIONS) }
+    var applyStyleToSelectedOnly by remember { mutableStateOf(false) }
     var showExportSheet by remember { mutableStateOf(false) }
-    var showOverflowMenu by remember { mutableStateOf(false) }
     var activeColorPicker by remember { mutableStateOf<ActiveColorPickerState?>(null) }
     var eyedropperCallback by remember { mutableStateOf<((Color) -> Unit)?>(null) }
-    var editingWordDialog by remember { mutableStateOf<Word?>(null) }
-    var timingWordDialog by remember { mutableStateOf<Word?>(null) }
-    var addWordDialogVisible by remember { mutableStateOf(false) }
+    var editingSegmentDialog by remember { mutableStateOf<Segment?>(null) }
+    var timingSegmentDialog by remember { mutableStateOf<Segment?>(null) }
+    var addCueDialogVisible by remember { mutableStateOf(false) }
     var retranscribeDialogVisible by remember { mutableStateOf(false) }
-    var rangeAnchorWordId by remember { mutableStateOf<String?>(null) }
 
-    val selectedWords by remember(project.segments, selectedWordIds) {
+    val selectedSegment by remember(project.segments, selectedWordIds, playbackMs) {
         derivedStateOf {
-            if (selectedWordIds.isEmpty()) emptyList()
-            else project.segments.flatMap { it.words }.filter { it.id in selectedWordIds }
+            project.segments.firstOrNull { seg -> seg.words.any { it.id in selectedWordIds } }
+                ?: project.segments.firstOrNull { playbackMs in it.start..it.end }
         }
     }
 
-    val activeSegmentIndex by remember(project.segments, playbackMs) {
+    val effectiveEditStyle by remember(project.globalStyle, selectedSegment, selectedWordIds, applyStyleToSelectedOnly) {
         derivedStateOf {
-            project.segments.indexOfFirst { playbackMs in it.start..it.end }
-        }
-    }
-
-    val listState = rememberLazyListState()
-
-    // Smooth auto-scroll during playback when active segment changes
-    LaunchedEffect(activeSegmentIndex, isPlaying) {
-        if (isPlaying && activeSegmentIndex >= 0) {
-            listState.animateScrollToItem(activeSegmentIndex)
+            if (applyStyleToSelectedOnly && selectedWordIds.isNotEmpty()) {
+                project.segments.flatMap { it.words }.firstOrNull { it.id in selectedWordIds }?.style ?: project.globalStyle
+            } else {
+                project.globalStyle
+            }
         }
     }
 
@@ -243,18 +207,15 @@ fun EditorScreen(
                 onClearEyedropper()
             }
             activeColorPicker != null -> activeColorPicker = null
-            showGlobalStyleSheet -> showGlobalStyleSheet = false
             showExportSheet && !exportState.isExporting -> {
                 onResetExportState()
                 showExportSheet = false
             }
             isFullscreen -> onExitFullscreen()
-            selectedWordIds.isNotEmpty() -> onClearSelection()
             else -> onClose()
         }
     }
 
-    // Eyedropper full-screen frame sampler
     if (eyedropperFrame != null && eyedropperCallback != null) {
         EyedropperOverlay(
             frameBitmap = eyedropperFrame,
@@ -278,504 +239,291 @@ fun EditorScreen(
             .windowInsetsPadding(WindowInsets.statusBars)
             .windowInsetsPadding(WindowInsets.navigationBars)
     ) {
-        // ---- TOP BAR: X (left), ✓ (right) matching Edits reference ----
+        // ---- TOP STUDIO BAR ----
         if (!isFullscreen) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(52.dp)
-                    .padding(horizontal = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                    .padding(horizontal = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(
                     onClick = onClose,
                     modifier = Modifier.testTag("editor_close_button")
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = "Close editor",
-                        tint = CapTextPrimary,
-                        modifier = Modifier.size(28.dp)
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = "Back to projects",
+                        tint = CapTextPrimary
+                    )
+                }
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = project.title,
+                        color = CapTextPrimary,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 15.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "${project.segments.size} cues • ${project.globalStyle.fontFamily}",
+                        color = CapTextTimestamp,
+                        fontSize = 11.sp,
+                        maxLines = 1
                     )
                 }
 
                 IconButton(
-                    onClick = { showExportSheet = true },
-                    modifier = Modifier.testTag("editor_done_export_button")
+                    onClick = onUndo,
+                    enabled = canUndo,
+                    modifier = Modifier.testTag("undo_button")
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Check,
-                        contentDescription = "Done and export",
+                        Icons.AutoMirrored.Rounded.Undo,
+                        contentDescription = "Undo",
+                        tint = if (canUndo) CapTextPrimary else CapTextDisabled,
+                        modifier = Modifier.size(21.dp)
+                    )
+                }
+                IconButton(
+                    onClick = onRedo,
+                    enabled = canRedo,
+                    modifier = Modifier.testTag("redo_button")
+                ) {
+                    Icon(
+                        Icons.AutoMirrored.Rounded.Redo,
+                        contentDescription = "Redo",
+                        tint = if (canRedo) CapTextPrimary else CapTextDisabled,
+                        modifier = Modifier.size(21.dp)
+                    )
+                }
+
+                Row(
+                    modifier = Modifier
+                        .padding(end = 6.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(CapSelectionYellow)
+                        .clickable { showExportSheet = true }
+                        .padding(horizontal = 10.dp, vertical = 7.dp)
+                        .testTag("editor_done_export_button"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(Icons.Rounded.Download, contentDescription = "Export", tint = CapBackground, modifier = Modifier.size(16.dp))
+                    Text("Export", color = CapBackground, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+
+        // ---- CENTERED VIDEO PREVIEW STAGE ----
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(if (isFullscreen) 1f else 0.42f)
+                .background(Color(0xFF05070B))
+                .padding(vertical = 6.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .aspectRatio(9f / 16f)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color.Black)
+                    .border(1.dp, CapDivider, RoundedCornerShape(8.dp))
+            ) {
+                VideoPlayerSurface(
+                    videoPath = project.videoPath,
+                    isPlaying = isPlaying,
+                    seekRequestMs = seekRequestMs,
+                    onSeekConsumed = onSeekConsumed,
+                    onPositionUpdate = onUpdatePlaybackMs,
+                    onPlaybackCompleted = {
+                        onSetPlaying(false)
+                        onSeekTo(0L)
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+                CaptionOverlay(
+                    project = project,
+                    playbackMs = playbackMs,
+                    showBoundingBox = !isFullscreen,
+                    selectedWordIds = selectedWordIds,
+                    onDragStart = onBeginBoxDrag,
+                    onDragOffset = onUpdateBoxOffset,
+                    onRotateStart = onBeginRotationDrag,
+                    onRotateChange = onUpdateGlobalRotation,
+                    onToggleRotationLock = onToggleRotationLock,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+
+            // Fullscreen button overlay (bottom-right of preview stage)
+            IconButton(
+                onClick = onToggleFullscreen,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(6.dp)
+                    .testTag("fullscreen_button")
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color.Black.copy(alpha = 0.65f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (isFullscreen) Icons.Rounded.CloseFullscreen else Icons.Rounded.OpenInFull,
+                        contentDescription = if (isFullscreen) "Exit fullscreen" else "Fullscreen preview",
                         tint = CapTextPrimary,
-                        modifier = Modifier.size(28.dp)
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             }
         }
 
-        // ---- MAIN STAGE: 9:16 Video Preview + Transport + Resizable Caption Sheet ----
-        BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            val totalHeight = maxHeight
-            val previewHeight = if (isFullscreen) totalHeight else totalHeight * (1f - sheetWeight)
+        // ---- INTERACTIVE MULTI-TRACK TIMELINE ----
+        CaptionTimeline(
+            segments = project.segments,
+            durationMs = project.durationMs,
+            playbackMs = playbackMs,
+            isPlaying = isPlaying,
+            selectedSegmentId = selectedSegment?.id,
+            onTogglePlayPause = onTogglePlayPause,
+            onSeekTo = onSeekTo,
+            onSelectSegment = onSelectSegment,
+            onTrimSegmentStart = onTrimSegmentStart,
+            onUpdateSegmentTiming = onUpdateSegmentTiming
+        )
 
-            Column(modifier = Modifier.fillMaxSize()) {
-                // Centered 9:16 preview
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(if (isFullscreen) totalHeight - 56.dp else (previewHeight - 52.dp).coerceAtLeast(140.dp))
-                        .padding(vertical = if (isFullscreen) 4.dp else 6.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxHeight()
-                            .aspectRatio(9f / 16f)
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(Color.Black)
-                    ) {
-                        VideoPlayerSurface(
-                            videoPath = project.videoPath,
-                            isPlaying = isPlaying,
-                            seekRequestMs = seekRequestMs,
-                            onSeekConsumed = onSeekConsumed,
-                            onPositionUpdate = onUpdatePlaybackMs,
-                            onPlaybackCompleted = {
-                                onSetPlaying(false)
-                                onSeekTo(0L)
-                            },
-                            modifier = Modifier.fillMaxSize()
-                        )
-                        CaptionOverlay(
-                            project = project,
-                            playbackMs = playbackMs,
-                            showBoundingBox = !isFullscreen,
-                            selectedWordIds = selectedWordIds,
-                            onDragStart = onBeginBoxDrag,
-                            onDragOffset = onUpdateBoxOffset,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
-                }
+        // ---- TABBED STUDIO CONTROL DECK ----
+        if (!isFullscreen) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(0.50f)
+                    .background(CapSheet)
+            ) {
+                when (activeTab) {
+                    StudioTab.CAPTIONS -> StudioCaptionsTab(
+                        project = project,
+                        playbackMs = playbackMs,
+                        isPlaying = isPlaying,
+                        selectedSegmentId = selectedSegment?.id,
+                        selectedWordIds = selectedWordIds,
+                        onAddSegment = { addCueDialogVisible = true },
+                        onImportSrt = onImportSrt,
+                        onFixTimecodes = onRebalanceSegments,
+                        onOpenRetranscribe = { retranscribeDialogVisible = true },
+                        onAutoHighlight = onAutoHighlight,
+                        onSelectSegment = { seg ->
+                            onSelectSegment(seg)
+                            onSeekTo(seg.start)
+                        },
+                        onEditSegment = { editingSegmentDialog = it },
+                        onAdjustSegmentTiming = { timingSegmentDialog = it },
+                        onDeleteSegment = { onDeleteSegment(it.id) },
+                        onWordClick = onWordTapped
+                    )
 
-                // Transport Bar: Play/Pause (left), Fullscreen (center), Undo/Redo (right)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(52.dp)
-                        .padding(horizontal = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    IconButton(
-                        onClick = onTogglePlayPause,
-                        modifier = Modifier.testTag("play_pause_button")
-                    ) {
-                        Icon(
-                            imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            contentDescription = if (isPlaying) "Pause" else "Play",
-                            tint = CapTextPrimary,
-                            modifier = Modifier.size(30.dp)
-                        )
-                    }
-
-                    IconButton(
-                        onClick = onToggleFullscreen,
-                        modifier = Modifier.testTag("fullscreen_button")
-                    ) {
-                        Icon(
-                            imageVector = if (isFullscreen) Icons.Rounded.CloseFullscreen else Icons.Rounded.OpenInFull,
-                            contentDescription = if (isFullscreen) "Exit fullscreen" else "Fullscreen preview",
-                            tint = CapTextPrimary,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(
-                            onClick = onUndo,
-                            enabled = canUndo,
-                            modifier = Modifier.testTag("undo_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.Undo,
-                                contentDescription = "Undo",
-                                tint = if (canUndo) CapTextPrimary else CapTextDisabled,
-                                modifier = Modifier.size(24.dp)
-                            )
-                        }
-                        IconButton(
-                            onClick = onRedo,
-                            enabled = canRedo,
-                            modifier = Modifier.testTag("redo_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.Redo,
-                                contentDescription = "Redo",
-                                tint = if (canRedo) CapTextPrimary else CapTextDisabled,
-                                modifier = Modifier.size(24.dp)
-                            )
-                        }
-                    }
-                }
-
-                // ---- BOTTOM SHEET (Caption Chips OR Highlight Style Panel) ----
-                if (!isFullscreen) {
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
-                            .background(CapSheet)
-                    ) {
-                        Column(modifier = Modifier.fillMaxSize()) {
-                            // Drag handle to resize preview vs sheet
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(26.dp)
-                                    .pointerInput(totalHeight) {
-                                        detectVerticalDragGestures { change, dragAmount ->
-                                            change.consume()
-                                            val delta = -dragAmount / totalHeight.toPx().coerceAtLeast(1f)
-                                            sheetWeight = (sheetWeight + delta).coerceIn(0.28f, 0.68f)
-                                        }
-                                    },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(width = 36.dp, height = 4.dp)
-                                        .clip(RoundedCornerShape(50))
-                                        .background(CapHandle)
-                                )
-                            }
-
-                            // Edit mode compact contextual action bar when chips are selected
-                            AnimatedVisibility(
-                                visible = editorMode == EditorMode.EDIT && selectedWords.isNotEmpty(),
-                                enter = fadeIn() + slideInVertically(),
-                                exit = fadeOut() + slideOutVertically()
-                            ) {
-                                val firstWord = selectedWords.firstOrNull()
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 12.dp, vertical = 4.dp)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(CapActiveSegment)
-                                        .padding(horizontal = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceEvenly
-                                ) {
-                                    if (selectedWords.size == 1 && firstWord != null) {
-                                        CompactBarAction(Icons.Outlined.Edit, "Edit") {
-                                            editingWordDialog = firstWord
-                                        }
-                                        CompactBarAction(Icons.Outlined.Schedule, "Time") {
-                                            timingWordDialog = firstWord
-                                        }
-                                        CompactBarAction(Icons.Outlined.CallSplit, "Split") {
-                                            onSplitSegmentAtWord(firstWord.id)
-                                        }
-                                        CompactBarAction(Icons.Outlined.Merge, "Merge") {
-                                            onMergeSegmentWithNext(firstWord.id)
-                                        }
-                                    } else {
-                                        Text(
-                                            "${selectedWords.size} selected",
-                                            fontSize = 12.sp,
-                                            color = CapTextPrimary,
-                                            fontWeight = FontWeight.Medium,
-                                            modifier = Modifier.padding(horizontal = 8.dp)
-                                        )
-                                    }
-                                    CompactBarAction(
-                                        Icons.Outlined.DeleteOutline,
-                                        "Delete",
-                                        tint = CapDanger
-                                    ) {
-                                        rangeAnchorWordId = null
-                                        onDeleteSelectedWords()
-                                    }
-                                    IconButton(onClick = {
-                                        rangeAnchorWordId = null
-                                        onClearSelection()
-                                    }) {
-                                        Icon(
-                                            Icons.Rounded.Close,
-                                            contentDescription = "Clear selection",
-                                            tint = CapTextSecondary,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-                                }
-                            }
-
-                            // 60fps Caption Segment Chip List
-                            if (project.segments.isEmpty()) {
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .fillMaxWidth(),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Column(
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                                        modifier = Modifier.padding(24.dp)
-                                    ) {
-                                        Text(
-                                            "No captions yet",
-                                            color = CapTextPrimary,
-                                            style = MaterialTheme.typography.titleMedium
-                                        )
-                                        Text(
-                                            "Add a caption manually or run Auto Captions from the ••• menu.",
-                                            color = CapTextSecondary,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            textAlign = TextAlign.Center
-                                        )
-                                        TextButton(onClick = { addWordDialogVisible = true }) {
-                                            Icon(Icons.Outlined.Add, contentDescription = null)
-                                            Spacer(Modifier.width(6.dp))
-                                            Text("Add caption at ${formatTimestampMmSs(playbackMs)}")
-                                        }
-                                    }
-                                }
+                    StudioTab.STYLE -> StudioStyleTab(
+                        style = effectiveEditStyle,
+                        fonts = fonts,
+                        applyToSelectedOnly = applyStyleToSelectedOnly && selectedWordIds.isNotEmpty(),
+                        selectedWordCount = selectedWordIds.size,
+                        onToggleScope = { applyStyleToSelectedOnly = it },
+                        onUpdateStyle = { transform ->
+                            if (applyStyleToSelectedOnly && selectedWordIds.isNotEmpty()) {
+                                onApplyStyleToSelected(transform)
                             } else {
-                                LazyColumn(
-                                    state = listState,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .fillMaxWidth()
-                                        .testTag("caption_segments_list"),
-                                    contentPadding = PaddingValues(
-                                        start = 10.dp,
-                                        end = 10.dp,
-                                        top = 4.dp,
-                                        bottom = 24.dp
-                                    ),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    itemsIndexed(
-                                        items = project.segments,
-                                        key = { _, seg -> seg.id }
-                                    ) { index, segment ->
-                                        val isActiveSeg = index == activeSegmentIndex
-                                        SegmentChipRow(
-                                            segment = segment,
-                                            isActiveSegment = isActiveSeg,
-                                            playbackMs = playbackMs,
-                                            selectedWordIds = selectedWordIds,
-                                            onWordClick = { word ->
-                                                if (rangeAnchorWordId != null && editorMode == EditorMode.HIGHLIGHT) {
-                                                    onSelectWordRange(rangeAnchorWordId!!, word.id)
-                                                    rangeAnchorWordId = null
-                                                } else {
-                                                    onWordTapped(word)
-                                                }
-                                            },
-                                            onWordLongClick = { word ->
-                                                if (editorMode == EditorMode.HIGHLIGHT) {
-                                                    if (rangeAnchorWordId == null) {
-                                                        rangeAnchorWordId = word.id
-                                                        onToggleWordSelection(word)
-                                                    } else {
-                                                        onSelectWordRange(rangeAnchorWordId!!, word.id)
-                                                        rangeAnchorWordId = null
-                                                    }
-                                                } else {
-                                                    onToggleWordSelection(word)
-                                                }
-                                            }
-                                        )
-                                    }
-                                }
+                                onUpdateGlobalStyle(transform)
                             }
-                        }
-
-                        // Highlight Mode Slide-Up Panel (overlays bottom portion of chip list)
-                        androidx.compose.animation.AnimatedVisibility(
-                            visible = editorMode == EditorMode.HIGHLIGHT && selectedWords.isNotEmpty(),
-                            enter = slideInVertically { it } + fadeIn(),
-                            exit = slideOutVertically { it } + fadeOut(),
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .fillMaxHeight(0.86f)
-                        ) {
-                            HighlightStylePanel(
-                                selectedWords = selectedWords,
-                                globalStyle = project.globalStyle,
-                                fonts = fonts,
-                                onStyleChange = onApplyStyleToSelected,
-                                onDisplayTextChange = { override ->
-                                    onUpdateWordDisplayOverride(selectedWordIds, override)
+                        },
+                        onImportFont = onUploadFont,
+                        onDeleteFont = onDeleteFont,
+                        onOpenColorPicker = { target, st ->
+                            val isSel = applyStyleToSelectedOnly && selectedWordIds.isNotEmpty()
+                            activeColorPicker = ActiveColorPickerState(
+                                target = target,
+                                isGlow = false,
+                                isSelectedOnly = isSel,
+                                initialHex = when (target) {
+                                    ColorTarget.TEXT -> st.gradientStart ?: st.textColor
+                                    ColorTarget.OUTLINE -> st.outlineColor
+                                    ColorTarget.BOX -> st.boxColor ?: "#CC000000"
                                 },
-                                onOpenColorPicker = { target, st ->
-                                    val initialHex = when (target) {
-                                        ColorTarget.TEXT -> st.gradientStart ?: st.textColor
-                                        ColorTarget.OUTLINE -> st.outlineColor
-                                        ColorTarget.BOX -> st.boxColor ?: "#CC000000"
-                                    }
-                                    activeColorPicker = ActiveColorPickerState(
-                                        target = target,
-                                        isGlobal = false,
-                                        initialHex = initialHex,
-                                        gradientStart = if (target == ColorTarget.TEXT) st.gradientStart else null,
-                                        gradientEnd = if (target == ColorTarget.TEXT) st.gradientEnd else null,
-                                        gradientAngle = st.gradientAngle
-                                    )
-                                },
-                                onUploadFont = onUploadFont,
-                                onDeleteFont = onDeleteFont,
-                                onClearHighlight = onClearHighlightSelected,
-                                onClose = onClearSelection
+                                gradientStart = if (target == ColorTarget.TEXT) st.gradientStart else null,
+                                gradientEnd = if (target == ColorTarget.TEXT) st.gradientEnd else null,
+                                gradientAngle = st.gradientAngle
+                            )
+                        },
+                        onOpenGlowColorPicker = {
+                            val isSel = applyStyleToSelectedOnly && selectedWordIds.isNotEmpty()
+                            val st = effectiveEditStyle
+                            activeColorPicker = ActiveColorPickerState(
+                                target = ColorTarget.TEXT,
+                                isGlow = true,
+                                isSelectedOnly = isSel,
+                                initialHex = st.glowColor ?: st.gradientStart ?: st.textColor,
+                                gradientStart = null,
+                                gradientEnd = null,
+                                gradientAngle = 0f
                             )
                         }
-                    }
+                    )
+
+                    StudioTab.MOTION -> StudioMotionTab(
+                        currentAnimation = project.globalStyle.animation ?: CaptionAnimation.NONE,
+                        durationMs = project.globalStyle.animationDurationMs,
+                        onSelectAnimation = { anim, dur ->
+                            onApplyAnimationAll(anim, dur)
+                        },
+                        onPreviewAnimation = {
+                            val start = selectedSegment?.start ?: project.segments.firstOrNull()?.start ?: 0L
+                            onSeekTo(start)
+                            onSetPlaying(true)
+                        }
+                    )
+
+                    StudioTab.ROTATE -> StudioRotateTab(
+                        rotationDeg = project.globalStyle.rotationDeg,
+                        rotationLocked = project.globalStyle.rotationLocked,
+                        positionPreset = project.positionPreset,
+                        onBeginRotate = onBeginRotationDrag,
+                        onChangeRotation = onUpdateGlobalRotation,
+                        onSnapRotation = onSetGlobalRotationImmediate,
+                        onToggleLock = onToggleRotationLock,
+                        onResetRotation = onResetRotation,
+                        onSelectPosition = onSelectPositionPreset
+                    )
                 }
             }
-        }
 
-        // ---- PINNED BOTTOM TOOLBAR (Exact Edits reference layout) ----
-        if (!isFullscreen) {
-            HorizontalDivider(color = CapDivider, thickness = 0.5.dp)
+            // ---- BOTTOM STUDIO NAVIGATION TABS ----
+            HorizontalDivider(color = CapDivider, thickness = 1.dp)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(68.dp)
+                    .height(60.dp)
                     .background(CapBackground)
-                    .padding(horizontal = 16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                    .padding(horizontal = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                // Left: Wand / Pen (Global Style)
-                IconButton(
-                    onClick = { showGlobalStyleSheet = true },
-                    modifier = Modifier.testTag("global_style_button")
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(CircleShape)
-                            .background(CapToolbarCircle),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.AutoFixHigh,
-                            contentDescription = "Global caption style",
-                            tint = CapTextPrimary,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
+                BottomStudioNavItem(Icons.Outlined.Subtitles, "Captions", activeTab == StudioTab.CAPTIONS, Modifier.weight(1f).testTag("tab_captions")) {
+                    activeTab = StudioTab.CAPTIONS
                 }
-
-                // Center: White-pill toggle "Edit | Highlight"
-                Row(
-                    modifier = Modifier
-                        .width(214.dp)
-                        .height(46.dp)
-                        .clip(RoundedCornerShape(50))
-                        .background(CapPillToggleBg)
-                        .padding(3.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    ModePillTab(
-                        label = "Edit",
-                        selected = editorMode == EditorMode.EDIT,
-                        onClick = {
-                            rangeAnchorWordId = null
-                            onSetMode(EditorMode.EDIT)
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("mode_edit_pill")
-                    )
-                    ModePillTab(
-                        label = "Highlight",
-                        selected = editorMode == EditorMode.HIGHLIGHT,
-                        onClick = {
-                            rangeAnchorWordId = null
-                            onSetMode(EditorMode.HIGHLIGHT)
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("mode_highlight_pill")
-                    )
+                BottomStudioNavItem(Icons.Outlined.Palette, "Style", activeTab == StudioTab.STYLE, Modifier.weight(1f).testTag("tab_style")) {
+                    activeTab = StudioTab.STYLE
                 }
-
-                // Right: ••• menu
-                Box {
-                    IconButton(
-                        onClick = { showOverflowMenu = true },
-                        modifier = Modifier.testTag("editor_more_menu_button")
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(44.dp)
-                                .clip(CircleShape)
-                                .background(CapToolbarCircle),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.MoreHoriz,
-                                contentDescription = "More options",
-                                tint = CapTextPrimary,
-                                modifier = Modifier.size(24.dp)
-                            )
-                        }
-                    }
-
-                    DropdownMenu(
-                        expanded = showOverflowMenu,
-                        onDismissRequest = { showOverflowMenu = false },
-                        containerColor = CapSheet
-                    ) {
-                        DropdownMenuItem(
-                            text = { Text("Add caption here", color = CapTextPrimary) },
-                            onClick = {
-                                showOverflowMenu = false
-                                addWordDialogVisible = true
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("AI auto-highlight", color = CapTextPrimary) },
-                            onClick = {
-                                showOverflowMenu = false
-                                onAutoHighlight()
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Re-balance & fix timing", color = CapTextPrimary) },
-                            onClick = {
-                                showOverflowMenu = false
-                                onRebalanceSegments()
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Re-transcribe audio", color = CapTextPrimary) },
-                            onClick = {
-                                showOverflowMenu = false
-                                retranscribeDialogVisible = true
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Upload custom font", color = CapTextPrimary) },
-                            onClick = {
-                                showOverflowMenu = false
-                                onUploadFont()
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Export SRT / ASS / Video", color = CapTextPrimary) },
-                            onClick = {
-                                showOverflowMenu = false
-                                showExportSheet = true
-                            }
-                        )
-                    }
+                BottomStudioNavItem(Icons.Outlined.Animation, "Motion", activeTab == StudioTab.MOTION, Modifier.weight(1f).testTag("tab_motion")) {
+                    activeTab = StudioTab.MOTION
+                }
+                BottomStudioNavItem(Icons.Rounded.RotateRight, "Rotate", activeTab == StudioTab.ROTATE, Modifier.weight(1f).testTag("tab_rotate")) {
+                    activeTab = StudioTab.ROTATE
                 }
             }
         }
@@ -783,76 +531,45 @@ fun EditorScreen(
 
     // ---- MODALS & DIALOGS ----
 
-    if (showGlobalStyleSheet) {
-        GlobalStyleSheet(
-            project = project,
-            fonts = fonts,
-            onUpdateGlobalStyle = onUpdateGlobalStyle,
-            onSelectPositionPreset = onSelectPositionPreset,
-            onApplyAnimationAll = onApplyAnimationAll,
-            onOpenColorPicker = { target, st ->
-                val initialHex = when (target) {
-                    ColorTarget.TEXT -> st.gradientStart ?: st.textColor
-                    ColorTarget.OUTLINE -> st.outlineColor
-                    ColorTarget.BOX -> st.boxColor ?: "#CC000000"
-                }
-                activeColorPicker = ActiveColorPickerState(
-                    target = target,
-                    isGlobal = true,
-                    initialHex = initialHex,
-                    gradientStart = if (target == ColorTarget.TEXT) st.gradientStart else null,
-                    gradientEnd = if (target == ColorTarget.TEXT) st.gradientEnd else null,
-                    gradientAngle = st.gradientAngle
-                )
-            },
-            onUploadFont = onUploadFont,
-            onDeleteFont = onDeleteFont,
-            onDismiss = { showGlobalStyleSheet = false }
-        )
-    }
-
     activeColorPicker?.let { cp ->
         ColorPickerSheet(
-            title = when (cp.target) {
-                ColorTarget.TEXT -> "Text color"
-                ColorTarget.OUTLINE -> "Outline color"
-                ColorTarget.BOX -> "Background box color"
+            title = when {
+                cp.isGlow -> "Glow color"
+                cp.target == ColorTarget.TEXT -> "Text color"
+                cp.target == ColorTarget.OUTLINE -> "Outline color"
+                else -> "Background box color"
             },
             initialHex = cp.initialHex,
-            allowGradient = cp.target == ColorTarget.TEXT,
+            allowGradient = !cp.isGlow && cp.target == ColorTarget.TEXT,
             initialGradientStart = cp.gradientStart,
             initialGradientEnd = cp.gradientEnd,
             initialGradientAngle = cp.gradientAngle,
             swatches = swatches,
             onAddSwatch = onAddSwatch,
             onDeleteSwatch = onDeleteSwatch,
-            onPickEyedropper = { callback ->
-                eyedropperCallback = callback
+            onPickEyedropper = { cb ->
+                eyedropperCallback = cb
                 onPrepareEyedropper()
             },
             onApplySolid = { hex ->
                 val updater: (Style) -> Style = { st ->
-                    when (cp.target) {
-                        ColorTarget.TEXT -> st.copy(
-                            textColor = hex,
-                            gradientStart = null,
-                            gradientEnd = null
-                        )
-                        ColorTarget.OUTLINE -> st.copy(outlineColor = hex)
-                        ColorTarget.BOX -> st.copy(boxColor = hex)
+                    if (cp.isGlow) {
+                        st.copy(glow = true, glowColor = hex)
+                    } else {
+                        when (cp.target) {
+                            ColorTarget.TEXT -> st.copy(textColor = hex, gradientStart = null, gradientEnd = null)
+                            ColorTarget.OUTLINE -> st.copy(outlineColor = hex)
+                            ColorTarget.BOX -> st.copy(boxColor = hex)
+                        }
                     }
                 }
-                if (cp.isGlobal) onUpdateGlobalStyle(updater) else onApplyStyleToSelected(updater)
+                if (cp.isSelectedOnly) onApplyStyleToSelected(updater) else onUpdateGlobalStyle(updater)
             },
             onApplyGradient = { c1, c2, angle ->
                 val updater: (Style) -> Style = { st ->
-                    st.copy(
-                        gradientStart = c1,
-                        gradientEnd = c2,
-                        gradientAngle = angle
-                    )
+                    st.copy(gradientStart = c1, gradientEnd = c2, gradientAngle = angle)
                 }
-                if (cp.isGlobal) onUpdateGlobalStyle(updater) else onApplyStyleToSelected(updater)
+                if (cp.isSelectedOnly) onApplyStyleToSelected(updater) else onUpdateGlobalStyle(updater)
             },
             onDismiss = { activeColorPicker = null }
         )
@@ -871,17 +588,17 @@ fun EditorScreen(
         )
     }
 
-    editingWordDialog?.let { word ->
-        var text by remember(word.id) { mutableStateOf(word.text) }
+    editingSegmentDialog?.let { seg ->
+        var text by remember(seg.id) { mutableStateOf(seg.words.joinToString(" ") { it.text }) }
         AlertDialog(
-            onDismissRequest = { editingWordDialog = null },
+            onDismissRequest = { editingSegmentDialog = null },
             containerColor = CapSheet,
-            title = { Text("Edit word", color = CapTextPrimary) },
+            title = { Text("Edit caption line", color = CapTextPrimary) },
             text = {
                 OutlinedTextField(
                     value = text,
                     onValueChange = { text = it },
-                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = CapSelectionYellow,
                         unfocusedBorderColor = CapDivider,
@@ -894,97 +611,84 @@ fun EditorScreen(
                 TextButton(
                     enabled = text.isNotBlank(),
                     onClick = {
-                        onUpdateWordText(word.id, text)
-                        editingWordDialog = null
+                        onUpdateSegmentText(seg.id, text)
+                        editingSegmentDialog = null
                     }
                 ) {
-                    Text(
-                        "Save",
-                        color = if (text.isNotBlank()) CapSelectionYellow else CapTextDisabled,
-                        fontWeight = FontWeight.SemiBold
-                    )
+                    Text("Save", color = if (text.isNotBlank()) CapSelectionYellow else CapTextDisabled, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { editingWordDialog = null }) {
+                TextButton(onClick = { editingSegmentDialog = null }) {
                     Text("Cancel", color = CapTextSecondary)
                 }
             }
         )
     }
 
-    timingWordDialog?.let { word ->
-        var startMs by remember(word.id) { mutableFloatStateOf(word.start.toFloat()) }
-        var endMs by remember(word.id) { mutableFloatStateOf(word.end.toFloat()) }
+    timingSegmentDialog?.let { seg ->
+        var startMs by remember(seg.id) { mutableFloatStateOf(seg.start.toFloat()) }
+        var endMs by remember(seg.id) { mutableFloatStateOf(seg.end.toFloat()) }
         val maxDur = project.durationMs.coerceAtLeast(1000L).toFloat()
         AlertDialog(
-            onDismissRequest = { timingWordDialog = null },
+            onDismissRequest = { timingSegmentDialog = null },
             containerColor = CapSheet,
-            title = { Text("Adjust timing: \"${word.visibleText}\"", color = CapTextPrimary, fontSize = 16.sp) },
+            title = { Text("Adjust cue timing", color = CapTextPrimary, fontSize = 16.sp) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        "Start: ${formatTimestampDetailed(startMs.toLong())}",
-                        fontFamily = JetBrainsMonoFontFamily,
-                        fontSize = 12.sp,
-                        color = CapTextSecondary
-                    )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Start: ${formatTimestampDetailed(startMs.toLong())}", color = CapSelectionYellow, fontSize = 12.sp)
                     Slider(
                         value = startMs.coerceIn(0f, maxDur),
                         onValueChange = {
-                            val clampedStart = it.coerceIn(0f, (maxDur - 100f).coerceAtLeast(0f))
-                            startMs = clampedStart
-                            if (endMs < startMs + 100f) endMs = (startMs + 100f).coerceAtMost(maxDur)
+                            val cs = it.coerceIn(0f, (maxDur - 200f).coerceAtLeast(0f))
+                            startMs = cs
+                            if (endMs < startMs + 200f) endMs = (startMs + 200f).coerceAtMost(maxDur)
                         },
                         valueRange = 0f..maxDur,
-                        colors = SliderDefaults.colors(thumbColor = CapTextPrimary, activeTrackColor = CapSelectionYellow)
+                        colors = SliderDefaults.colors(thumbColor = CapSelectionYellow, activeTrackColor = CapSelectionYellow)
                     )
-                    Text(
-                        "End: ${formatTimestampDetailed(endMs.toLong())}",
-                        fontFamily = JetBrainsMonoFontFamily,
-                        fontSize = 12.sp,
-                        color = CapTextSecondary
-                    )
+                    Text("End: ${formatTimestampDetailed(endMs.toLong())}", color = CapAccentCyan, fontSize = 12.sp)
                     Slider(
                         value = endMs.coerceIn(0f, maxDur),
                         onValueChange = {
-                            val clampedEnd = it.coerceIn(100f.coerceAtMost(maxDur), maxDur)
-                            endMs = clampedEnd
-                            if (startMs > endMs - 100f) startMs = (endMs - 100f).coerceAtLeast(0f)
+                            val ce = it.coerceIn(200f.coerceAtMost(maxDur), maxDur)
+                            endMs = ce
+                            if (startMs > endMs - 200f) startMs = (endMs - 200f).coerceAtLeast(0f)
                         },
                         valueRange = 0f..maxDur,
-                        colors = SliderDefaults.colors(thumbColor = CapTextPrimary, activeTrackColor = CapSelectionYellow)
+                        colors = SliderDefaults.colors(thumbColor = CapAccentCyan, activeTrackColor = CapAccentCyan)
                     )
                 }
             },
             confirmButton = {
                 TextButton(onClick = {
-                    onUpdateWordTiming(word.id, startMs.toLong(), endMs.toLong())
-                    timingWordDialog = null
+                    onTrimSegmentStart(seg.id)
+                    onUpdateSegmentTiming(seg.id, startMs.toLong(), endMs.toLong())
+                    timingSegmentDialog = null
                 }) {
-                    Text("Apply", color = CapSelectionYellow, fontWeight = FontWeight.SemiBold)
+                    Text("Apply", color = CapSelectionYellow, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { timingWordDialog = null }) {
+                TextButton(onClick = { timingSegmentDialog = null }) {
                     Text("Cancel", color = CapTextSecondary)
                 }
             }
         )
     }
 
-    if (addWordDialogVisible) {
-        var newWordText by remember { mutableStateOf("") }
+    if (addCueDialogVisible) {
+        var newText by remember { mutableStateOf("") }
         AlertDialog(
-            onDismissRequest = { addWordDialogVisible = false },
+            onDismissRequest = { addCueDialogVisible = false },
             containerColor = CapSheet,
-            title = { Text("Add caption word", color = CapTextPrimary) },
+            title = { Text("Add caption at ${formatTimestampDetailed(playbackMs)}", color = CapTextPrimary, fontSize = 16.sp) },
             text = {
                 OutlinedTextField(
-                    value = newWordText,
-                    onValueChange = { newWordText = it },
-                    placeholder = { Text("Type word or phrase", color = CapTextSecondary) },
-                    singleLine = true,
+                    value = newText,
+                    onValueChange = { newText = it },
+                    placeholder = { Text("Type caption line…", color = CapTextTimestamp) },
+                    modifier = Modifier.fillMaxWidth(),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = CapSelectionYellow,
                         unfocusedBorderColor = CapDivider,
@@ -995,21 +699,17 @@ fun EditorScreen(
             },
             confirmButton = {
                 TextButton(
-                    enabled = newWordText.isNotBlank(),
+                    enabled = newText.isNotBlank(),
                     onClick = {
-                        onAddManualWord(newWordText)
-                        addWordDialogVisible = false
+                        onAddManualWord(newText)
+                        addCueDialogVisible = false
                     }
                 ) {
-                    Text(
-                        "Add",
-                        color = if (newWordText.isNotBlank()) CapSelectionYellow else CapTextDisabled,
-                        fontWeight = FontWeight.SemiBold
-                    )
+                    Text("Add", color = if (newText.isNotBlank()) CapSelectionYellow else CapTextDisabled, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { addWordDialogVisible = false }) {
+                TextButton(onClick = { addCueDialogVisible = false }) {
                     Text("Cancel", color = CapTextSecondary)
                 }
             }
@@ -1017,19 +717,16 @@ fun EditorScreen(
     }
 
     if (retranscribeDialogVisible) {
-        var opts by remember(project.id) {
-            mutableStateOf(TranscriptionOptions(language = project.language))
-        }
+        var opts by remember(project.id) { mutableStateOf(TranscriptionOptions(language = project.language)) }
         AlertDialog(
             onDismissRequest = { retranscribeDialogVisible = false },
             containerColor = CapSheet,
-            title = { Text("Re-transcribe audio", color = CapTextPrimary) },
+            title = { Text("Auto-caption audio", color = CapTextPrimary) },
             text = {
                 Column(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text("Language", color = CapTextSecondary, fontSize = 12.sp)
                     CaptionLanguage.entries.forEach { lang ->
                         val selected = opts.language == lang
                         Row(
@@ -1037,11 +734,7 @@ fun EditorScreen(
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(if (selected) CapActiveSegment else CapChip)
-                                .border(
-                                    width = if (selected) 1.5.dp else 1.dp,
-                                    color = if (selected) CapSelectionYellow else CapDivider,
-                                    shape = RoundedCornerShape(12.dp)
-                                )
+                                .border(1.dp, if (selected) CapSelectionYellow else CapDivider, RoundedCornerShape(12.dp))
                                 .clickable { opts = opts.copy(language = lang) }
                                 .padding(horizontal = 12.dp, vertical = 10.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -1051,18 +744,10 @@ fun EditorScreen(
                                 Text(lang.displayName, color = CapTextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                                 Text(lang.subtitle, color = CapTextSecondary, fontSize = 11.sp)
                             }
-                            if (selected) {
-                                Icon(
-                                    Icons.Rounded.Check,
-                                    contentDescription = "Selected",
-                                    tint = CapSelectionYellow,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
+                            if (selected) Icon(Icons.Rounded.Check, contentDescription = "Selected", tint = CapSelectionYellow, modifier = Modifier.size(18.dp))
                         }
                     }
 
-                    Text("Caption pacing", color = CapTextSecondary, fontSize = 12.sp)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -1073,22 +758,13 @@ fun EditorScreen(
                                 modifier = Modifier
                                     .weight(1f)
                                     .clip(RoundedCornerShape(10.dp))
-                                    .background(if (selected) CapTextPrimary else CapChip)
+                                    .background(if (selected) CapSelectionYellow else CapChip)
                                     .clickable { opts = opts.copy(pacing = pacing) }
-                                    .padding(vertical = 8.dp, horizontal = 4.dp),
+                                    .padding(vertical = 8.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
-                                Text(
-                                    pacing.displayName,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = if (selected) CapBackground else CapTextPrimary
-                                )
-                                Text(
-                                    "${pacing.minWords}-${pacing.maxWords}w",
-                                    fontSize = 10.sp,
-                                    color = if (selected) CapBackground.copy(alpha = 0.72f) else CapTextTimestamp
-                                )
+                                Text(pacing.displayName, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = if (selected) CapBackground else CapTextPrimary)
+                                Text("${pacing.minWords}-${pacing.maxWords}w", fontSize = 10.sp, color = if (selected) CapBackground.copy(alpha = 0.7f) else CapTextTimestamp)
                             }
                         }
                     }
@@ -1106,10 +782,7 @@ fun EditorScreen(
                         Switch(
                             checked = opts.autoHighlight,
                             onCheckedChange = { opts = opts.copy(autoHighlight = it) },
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = CapBackground,
-                                checkedTrackColor = CapSelectionYellow
-                            )
+                            colors = SwitchDefaults.colors(checkedThumbColor = CapBackground, checkedTrackColor = CapSelectionYellow)
                         )
                     }
 
@@ -1133,7 +806,7 @@ fun EditorScreen(
                     retranscribeDialogVisible = false
                     onReTranscribe(opts)
                 }) {
-                    Text("Generate", color = CapSelectionYellow, fontWeight = FontWeight.SemiBold)
+                    Text("Generate", color = CapSelectionYellow, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
@@ -1145,154 +818,36 @@ fun EditorScreen(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
-private fun SegmentChipRow(
-    segment: Segment,
-    isActiveSegment: Boolean,
-    playbackMs: Long,
-    selectedWordIds: Set<String>,
-    onWordClick: (Word) -> Unit,
-    onWordLongClick: (Word) -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(if (isActiveSegment) CapActiveSegment else Color.Transparent)
-            .padding(
-                horizontal = if (isActiveSegment) 8.dp else 4.dp,
-                vertical = if (isActiveSegment) 10.dp else 4.dp
-            ),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        // Left monospace timestamp column (exact match to screenshot 00:18)
-        Text(
-            text = formatTimestampMmSs(segment.start),
-            fontFamily = JetBrainsMonoFontFamily,
-            fontSize = 11.sp,
-            color = CapTextTimestamp,
-            modifier = Modifier
-                .width(46.dp)
-                .padding(end = 6.dp),
-            textAlign = TextAlign.End
-        )
-
-        // Wrapping pill-shaped word chips
-        FlowRow(
-            modifier = Modifier.weight(1f),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            segment.words.forEach { word ->
-                val isPlayingWord = isActiveSegment && playbackMs in word.start..word.end
-                val isSelected = word.id in selectedWordIds
-                val hlStyle = word.style
-                val hasHighlight = hlStyle != null || !word.displayText.isNullOrBlank()
-
-                val borderColor = when {
-                    isSelected -> CapSelectionYellow
-                    isPlayingWord -> Color.White.copy(alpha = 0.85f)
-                    hlStyle != null -> parseHexColor(hlStyle.gradientStart ?: hlStyle.textColor, CapSelectionYellow).copy(alpha = 0.7f)
-                    else -> Color.Transparent
-                }
-                val chipBg = when {
-                    isPlayingWord -> Color(0xFF434B5A)
-                    else -> CapChip
-                }
-
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(chipBg)
-                        .border(
-                            width = if (isSelected || isPlayingWord || hlStyle != null) 1.5.dp else 0.dp,
-                            color = borderColor,
-                            shape = RoundedCornerShape(50)
-                        )
-                        .combinedClickable(
-                            onClick = { onWordClick(word) },
-                            onLongClick = { onWordLongClick(word) }
-                        )
-                        .padding(horizontal = 13.dp, vertical = 9.dp)
-                        .testTag("word_chip_${word.id}"),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    if (hasHighlight && hlStyle != null) {
-                        Box(
-                            modifier = Modifier
-                                .size(7.dp)
-                                .clip(CircleShape)
-                                .then(
-                                    if (hlStyle.hasGradient) {
-                                        Modifier.background(
-                                            Brush.linearGradient(
-                                                listOf(
-                                                    parseHexColor(hlStyle.gradientStart, Color.White),
-                                                    parseHexColor(hlStyle.gradientEnd, CapSelectionYellow)
-                                                )
-                                            )
-                                        )
-                                    } else {
-                                        Modifier.background(parseHexColor(hlStyle.textColor, CapSelectionYellow))
-                                    }
-                                )
-                        )
-                    }
-                    Text(
-                        text = word.visibleText,
-                        fontSize = 15.sp,
-                        fontWeight = if (isPlayingWord) FontWeight.SemiBold else FontWeight.Medium,
-                        color = CapTextPrimary
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ModePillTab(
+private fun BottomStudioNavItem(
+    icon: ImageVector,
     label: String,
     selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Box(
-        modifier = modifier
-            .fillMaxHeight()
-            .clip(RoundedCornerShape(50))
-            .background(if (selected) CapPillActiveBg else Color.Transparent)
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text = label,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = if (selected) CapPillActiveText else CapTextSecondary
-        )
-    }
-}
-
-@Composable
-private fun CompactBarAction(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    label: String,
-    tint: Color = CapTextPrimary,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    Row(
-        modifier = Modifier
-            .height(44.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(3.dp)
+    Column(
+        modifier = modifier
+            .fillMaxHeight()
+            .padding(horizontal = 4.dp, vertical = 6.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (selected) CapActiveSegment else Color.Transparent)
+            .clickable(onClick = onClick),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(16.dp))
-        Text(label, fontSize = 11.sp, color = tint, fontWeight = FontWeight.Medium)
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = if (selected) CapSelectionYellow else CapTextSecondary,
+            modifier = Modifier.size(20.dp)
+        )
+        Spacer(Modifier.height(2.dp))
+        Text(
+            text = label,
+            fontSize = 10.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            color = if (selected) CapSelectionYellow else CapTextSecondary
+        )
     }
 }

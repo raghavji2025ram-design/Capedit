@@ -8,15 +8,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.unit.dp
 
 private val CapDarkColorScheme = darkColorScheme(
-    primary = CapTextPrimary,
+    primary = CapSelectionYellow,
     onPrimary = CapBackground,
     primaryContainer = CapActiveSegment,
     onPrimaryContainer = CapTextPrimary,
-    secondary = CapSelectionYellow,
+    secondary = CapAccentCyan,
     onSecondary = CapBackground,
     secondaryContainer = CapChip,
     onSecondaryContainer = CapTextPrimary,
-    tertiary = CapSelectionYellow,
+    tertiary = CapAccentBlue,
     onTertiary = CapBackground,
     background = CapBackground,
     onBackground = CapTextPrimary,
@@ -39,7 +39,7 @@ private val CapShapes = Shapes(
     extraSmall = RoundedCornerShape(8.dp),
     small = RoundedCornerShape(12.dp),
     medium = RoundedCornerShape(16.dp),
-    large = RoundedCornerShape(20.dp),
+    large = RoundedCornerShape(22.dp),
     extraLarge = RoundedCornerShape(28.dp)
 )
 

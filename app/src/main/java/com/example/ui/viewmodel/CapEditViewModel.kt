@@ -25,11 +25,14 @@ import com.example.data.model.Style
 import com.example.data.model.TranscriptionOptions
 import com.example.data.model.Word
 import com.example.data.model.mergeStyleIntoWord
+import com.example.data.model.normalizeRotationDeg
+import com.example.data.model.sanitizeSegmentTimings
 import com.example.media.AudioChunk
 import com.example.media.AudioExtractor
 import com.example.media.CaptionExporter
 import com.example.media.ExportResult
 import com.example.media.FontManager
+import com.example.media.SrtParser
 import com.example.media.VideoMetadata
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -211,6 +214,78 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             repository.saveProject(starterProject)
             openProject(starterProject)
+        }
+    }
+
+    fun importSrtForPendingImport(uri: Uri) {
+        val pending = _pendingImport.value ?: return
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                runCatching {
+                    val raw = context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use {
+                        it.readText()
+                    } ?: error("Could not read SRT file.")
+                    SrtParser.parse(
+                        rawContent = raw,
+                        maxDurationMs = pending.metadata.durationMs,
+                        baseStyle = Style(),
+                        defaultAnimation = CaptionAnimation.SMOOTH_RISE
+                    )
+                }
+            }
+            res.onSuccess { parsed ->
+                if (parsed.segments.isEmpty()) {
+                    _toastMessage.value = "No valid caption cues found in this SRT file."
+                    return@onSuccess
+                }
+                _pendingImport.value = null
+                val newProject = Project(
+                    title = pending.metadata.title,
+                    videoPath = pending.metadata.localFile.absolutePath,
+                    durationMs = pending.metadata.durationMs,
+                    language = pending.options.language,
+                    globalStyle = Style(animation = CaptionAnimation.SMOOTH_RISE, animationDurationMs = 380L),
+                    segments = parsed.segments
+                )
+                repository.saveProject(newProject)
+                openProject(newProject)
+                val fixNote = if (parsed.repairedCount > 0) " (${parsed.repairedCount} timecodes fixed)" else ""
+                _toastMessage.value = "Imported ${parsed.segments.size} captions$fixNote"
+            }.onFailure { err ->
+                _toastMessage.value = err.localizedMessage ?: "Failed to import SRT file."
+            }
+        }
+    }
+
+    fun importSrtIntoCurrentProject(uri: Uri) {
+        val current = _currentProject.value ?: return
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                runCatching {
+                    val raw = context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use {
+                        it.readText()
+                    } ?: error("Could not read SRT file.")
+                    SrtParser.parse(
+                        rawContent = raw,
+                        maxDurationMs = current.durationMs,
+                        baseStyle = current.globalStyle,
+                        defaultAnimation = current.globalStyle.animation ?: CaptionAnimation.SMOOTH_RISE
+                    )
+                }
+            }
+            res.onSuccess { parsed ->
+                if (parsed.segments.isEmpty()) {
+                    _toastMessage.value = "No valid caption cues found in this SRT file."
+                    return@onSuccess
+                }
+                pushSnapshotAndApply { it.copy(segments = parsed.segments) }
+                _selectedWordIds.value = parsed.segments.firstOrNull()?.words?.map { it.id }?.toSet().orEmpty()
+                seekTo(parsed.segments.first().start)
+                val fixNote = if (parsed.repairedCount > 0) " (${parsed.repairedCount} timecodes fixed)" else ""
+                _toastMessage.value = "Imported ${parsed.segments.size} SRT cues$fixNote"
+            }.onFailure { err ->
+                _toastMessage.value = err.localizedMessage ?: "Failed to import SRT file."
+            }
         }
     }
 
@@ -647,14 +722,93 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
     fun addManualWordAtCurrentTime(text: String) {
         val clean = text.trim()
         if (clean.isEmpty()) return
-        val start = _playbackMs.value
-        val maxDur = _currentProject.value?.durationMs ?: (start + 900L)
-        val end = (start + 900L).coerceAtMost(maxDur).coerceAtLeast(start + 200L)
-        val newWord = Word(text = clean, start = start, end = end)
-        pushSnapshotAndApply { project ->
-            val seg = Segment(start = newWord.start, end = newWord.end, words = listOf(newWord))
-            project.copy(segments = (project.segments + seg).sortedBy { it.start })
+        val tokens = clean.split(Regex("\\s+")).filter { it.isNotBlank() }
+        if (tokens.isEmpty()) return
+        val start = _playbackMs.value.coerceAtLeast(0L)
+        val maxDur = _currentProject.value?.durationMs?.takeIf { it > 0L } ?: (start + 2400L)
+        val desiredDur = (tokens.size * 420L).coerceIn(1000L, 4000L)
+        val end = (start + desiredDur).coerceAtMost(maxDur).coerceAtLeast(start + 300L)
+        val step = ((end - start) / tokens.size).coerceAtLeast(80L)
+        var cursor = start
+        val words = tokens.mapIndexed { idx, token ->
+            val ws = cursor
+            val we = if (idx == tokens.lastIndex) end.coerceAtLeast(ws + 80L) else ws + step
+            cursor = we
+            Word(text = token, start = ws, end = we)
         }
+        val anim = _currentProject.value?.globalStyle?.animation ?: CaptionAnimation.SMOOTH_RISE
+        pushSnapshotAndApply { project ->
+            val seg = Segment(start = words.first().start, end = words.last().end, words = words, animation = anim)
+            project.copy(segments = sanitizeSegmentTimings(project.segments + seg, project.durationMs))
+        }
+    }
+
+    fun selectSegment(segment: Segment) {
+        _selectedWordIds.value = segment.words.map { it.id }.toSet()
+    }
+
+    fun beginSegmentTrim(segmentId: String) {
+        pushSnapshotOnly()
+    }
+
+    fun updateSegmentTimingLive(segmentId: String, newStartMs: Long, newEndMs: Long) {
+        val current = _currentProject.value ?: return
+        val maxDur = current.durationMs.coerceAtLeast(1000L)
+        val safeStart = newStartMs.coerceIn(0L, maxDur - 200L)
+        val safeEnd = newEndMs.coerceIn(safeStart + 200L, maxDur)
+        val updatedSegments = current.segments.map { seg ->
+            if (seg.id != segmentId || seg.words.isEmpty()) return@map seg
+            val count = seg.words.size
+            val span = (safeEnd - safeStart).coerceAtLeast(count * 60L)
+            val step = (span / count).coerceAtLeast(60L)
+            var cursor = safeStart
+            val words = seg.words.mapIndexed { idx, w ->
+                val ws = cursor
+                val we = if (idx == count - 1) safeEnd else (ws + step).coerceAtMost(safeEnd)
+                cursor = we
+                w.copy(start = ws, end = we.coerceAtLeast(ws + 60L))
+            }
+            seg.copy(start = safeStart, end = safeEnd, words = words)
+        }.sortedBy { it.start }
+        val updated = current.copy(segments = updatedSegments, updatedAt = System.currentTimeMillis())
+        _currentProject.value = updated
+        scheduleAutosave(updated)
+    }
+
+    fun updateSegmentText(segmentId: String, newText: String) {
+        val tokens = newText.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
+        if (tokens.isEmpty()) return
+        pushSnapshotAndApply { project ->
+            project.copy(
+                segments = project.segments.map { seg ->
+                    if (seg.id != segmentId) return@map seg
+                    val span = (seg.end - seg.start).coerceAtLeast(tokens.size * 60L)
+                    val step = (span / tokens.size).coerceAtLeast(60L)
+                    var cursor = seg.start
+                    val words = tokens.mapIndexed { idx, tok ->
+                        val prev = seg.words.getOrNull(idx)
+                        val ws = cursor
+                        val we = if (idx == tokens.lastIndex) seg.end.coerceAtLeast(ws + 60L) else ws + step
+                        cursor = we
+                        Word(
+                            id = prev?.id ?: UUID.randomUUID().toString(),
+                            text = tok,
+                            start = ws,
+                            end = we,
+                            style = prev?.style
+                        )
+                    }
+                    seg.copy(start = words.first().start, end = words.last().end, words = words)
+                }
+            )
+        }
+    }
+
+    fun deleteSegment(segmentId: String) {
+        pushSnapshotAndApply { project ->
+            project.copy(segments = project.segments.filterNot { it.id == segmentId })
+        }
+        _selectedWordIds.value = emptySet()
     }
 
     // ---- Highlight Mode & Global Style ----
@@ -711,6 +865,50 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
         pushSnapshotOnly()
     }
 
+    fun beginRotationDrag() {
+        pushSnapshotOnly()
+    }
+
+    fun updateGlobalRotation(deg: Float) {
+        val current = _currentProject.value ?: return
+        if (current.globalStyle.rotationLocked) return
+        val normalized = normalizeRotationDeg(deg)
+        val updated = current.copy(
+            globalStyle = current.globalStyle.copy(rotationDeg = normalized),
+            updatedAt = System.currentTimeMillis()
+        )
+        _currentProject.value = updated
+        scheduleAutosave(updated)
+    }
+
+    fun setGlobalRotationImmediate(deg: Float) {
+        val current = _currentProject.value ?: return
+        if (current.globalStyle.rotationLocked) return
+        val normalized = normalizeRotationDeg(deg)
+        pushSnapshotAndApply { it.copy(globalStyle = it.globalStyle.copy(rotationDeg = normalized)) }
+    }
+
+    fun toggleGlobalRotationLock() {
+        pushSnapshotAndApply { project ->
+            val nowLocked = !project.globalStyle.rotationLocked
+            _toastMessage.value = if (nowLocked) {
+                "Rotation locked at ${project.globalStyle.rotationDeg.toInt()}°"
+            } else {
+                "Rotation unlocked"
+            }
+            project.copy(globalStyle = project.globalStyle.copy(rotationLocked = nowLocked))
+        }
+    }
+
+    fun resetGlobalRotation() {
+        pushSnapshotAndApply { project ->
+            project.copy(
+                globalStyle = project.globalStyle.copy(rotationDeg = 0f, rotationLocked = false)
+            )
+        }
+        _toastMessage.value = "Rotation reset to 0°"
+    }
+
     fun updateBoxOffset(offsetX: Float, offsetY: Float) {
         val current = _currentProject.value ?: return
         val updated = current.copy(
@@ -751,9 +949,12 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
         val flatWords = current.segments.flatMap { it.words }
         if (flatWords.isEmpty()) return
         val repaired = transcriptionService.sanitizeTimestamps(flatWords, current.durationMs)
-        val resegmented = transcriptionService.buildSegments(repaired)
+        val resegmented = sanitizeSegmentTimings(
+            transcriptionService.buildSegments(repaired),
+            current.durationMs
+        )
         pushSnapshotAndApply { it.copy(segments = resegmented) }
-        _toastMessage.value = "Re-balanced ${resegmented.size} segments"
+        _toastMessage.value = "Fixed timing across ${resegmented.size} segments"
     }
 
     fun applyAnimationToAllSegments(animation: CaptionAnimation, durationMs: Long) {

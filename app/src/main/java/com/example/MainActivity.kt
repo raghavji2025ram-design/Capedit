@@ -113,7 +113,7 @@ class MainActivity : ComponentActivity() {
                     else viewModel.showToast("Camera permission is needed to record a video.")
                 }
 
-                // Custom .ttf / .otf font uploader (zero storage permission SAF picker)
+                // Custom .ttf / .otf font uploader (zero-permission SAF picker)
                 val fontPickerLauncher = rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.OpenDocument()
                 ) { uri ->
@@ -126,8 +126,25 @@ class MainActivity : ComponentActivity() {
                             null
                         )?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
                             ?: "CustomFont.ttf"
-                        // Let FontManager validate typeface bytes directly (handles cloud SAF URIs without extensions)
                         viewModel.importCustomFont(uri, name)
+                    }
+                }
+
+                // Offline .srt file picker for pending video import
+                val srtPendingPickerLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.OpenDocument()
+                ) { uri ->
+                    if (uri != null) {
+                        viewModel.importSrtForPendingImport(uri)
+                    }
+                }
+
+                // Offline .srt file picker for open editor project
+                val srtEditorPickerLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.OpenDocument()
+                ) { uri ->
+                    if (uri != null) {
+                        viewModel.importSrtIntoCurrentProject(uri)
                     }
                 }
 
@@ -152,6 +169,9 @@ class MainActivity : ComponentActivity() {
                             onOpenProject = viewModel::openProject,
                             onDeleteProject = viewModel::deleteProject,
                             onUpdatePendingOptions = viewModel::updatePendingOptions,
+                            onPickSrtForPending = {
+                                srtPendingPickerLauncher.launch(arrayOf("*/*"))
+                            },
                             onStartAutoCaptions = viewModel::startAutoCaptionsForPendingImport,
                             onSkipCaptions = viewModel::createProjectWithoutCaptions,
                             onDismissPendingImport = viewModel::dismissPendingImport
@@ -194,25 +214,27 @@ class MainActivity : ComponentActivity() {
                                 onExitFullscreen = viewModel::exitFullscreen,
                                 onUndo = viewModel::undo,
                                 onRedo = viewModel::redo,
-                                onSetMode = viewModel::setEditorMode,
                                 onWordTapped = viewModel::onWordTapped,
-                                onToggleWordSelection = viewModel::toggleWordSelection,
-                                onSelectWordRange = viewModel::selectWordRange,
-                                onClearSelection = viewModel::clearSelection,
-                                onUpdateWordText = viewModel::updateWordText,
-                                onUpdateWordDisplayOverride = viewModel::updateWordDisplayTextOverride,
-                                onUpdateWordTiming = viewModel::updateWordTiming,
-                                onDeleteSelectedWords = viewModel::deleteSelectedWords,
-                                onSplitSegmentAtWord = viewModel::splitSegmentAtWord,
-                                onMergeSegmentWithNext = viewModel::mergeSegmentWithNext,
+                                onSelectSegment = viewModel::selectSegment,
+                                onTrimSegmentStart = viewModel::beginSegmentTrim,
+                                onUpdateSegmentTiming = viewModel::updateSegmentTimingLive,
+                                onUpdateSegmentText = viewModel::updateSegmentText,
+                                onDeleteSegment = viewModel::deleteSegment,
                                 onAddManualWord = viewModel::addManualWordAtCurrentTime,
                                 onApplyStyleToSelected = viewModel::applyStyleToSelectedWords,
-                                onClearHighlightSelected = viewModel::clearHighlightForSelectedWords,
                                 onUpdateGlobalStyle = viewModel::updateGlobalStyle,
                                 onSelectPositionPreset = viewModel::updatePositionPreset,
                                 onBeginBoxDrag = viewModel::beginBoxDrag,
                                 onUpdateBoxOffset = viewModel::updateBoxOffset,
+                                onBeginRotationDrag = viewModel::beginRotationDrag,
+                                onUpdateGlobalRotation = viewModel::updateGlobalRotation,
+                                onSetGlobalRotationImmediate = viewModel::setGlobalRotationImmediate,
+                                onToggleRotationLock = viewModel::toggleGlobalRotationLock,
+                                onResetRotation = viewModel::resetGlobalRotation,
                                 onApplyAnimationAll = viewModel::applyAnimationToAllSegments,
+                                onImportSrt = {
+                                    srtEditorPickerLauncher.launch(arrayOf("*/*"))
+                                },
                                 onAutoHighlight = viewModel::autoHighlightCurrentProject,
                                 onRebalanceSegments = viewModel::rebalanceSegmentsAndFixTiming,
                                 onReTranscribe = viewModel::reTranscribeCurrentProject,

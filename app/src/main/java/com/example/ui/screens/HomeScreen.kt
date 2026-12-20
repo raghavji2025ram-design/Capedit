@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import android.graphics.Bitmap
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -31,10 +32,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.ClosedCaption
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Subtitles
 import androidx.compose.material.icons.outlined.VideoCall
 import androidx.compose.material.icons.outlined.VideoLibrary
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.MovieCreation
+import androidx.compose.material.icons.rounded.RotateRight
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -60,6 +65,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -75,13 +81,16 @@ import com.example.data.model.Project
 import com.example.data.model.TranscriptionOptions
 import com.example.data.model.formatTimestampMmSs
 import com.example.media.AudioExtractor
+import com.example.ui.theme.CapAccentCyan
 import com.example.ui.theme.CapActiveSegment
 import com.example.ui.theme.CapBackground
 import com.example.ui.theme.CapChip
 import com.example.ui.theme.CapDanger
 import com.example.ui.theme.CapDivider
+import com.example.ui.theme.CapHandle
 import com.example.ui.theme.CapSelectionYellow
 import com.example.ui.theme.CapSheet
+import com.example.ui.theme.CapSurfaceElevated
 import com.example.ui.theme.CapTextPrimary
 import com.example.ui.theme.CapTextSecondary
 import com.example.ui.theme.CapTextTimestamp
@@ -99,6 +108,7 @@ fun HomeScreen(
     onOpenProject: (Project) -> Unit,
     onDeleteProject: (Project) -> Unit,
     onUpdatePendingOptions: ((TranscriptionOptions) -> TranscriptionOptions) -> Unit,
+    onPickSrtForPending: () -> Unit,
     onStartAutoCaptions: () -> Unit,
     onSkipCaptions: () -> Unit,
     onDismissPendingImport: () -> Unit
@@ -108,19 +118,23 @@ fun HomeScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(CapBackground)
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(Color(0xFF0F1523), CapBackground, CapBackground)
+                )
+            )
             .safeDrawingPadding()
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .widthIn(max = 720.dp)
+                .widthIn(max = 760.dp)
                 .align(Alignment.TopCenter)
-                .padding(horizontal = 20.dp)
+                .padding(horizontal = 18.dp)
         ) {
             Spacer(Modifier.height(14.dp))
 
-            // Header
+            // ---- Studio Brand Header ----
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -128,29 +142,25 @@ fun HomeScreen(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(34.dp)
-                            .clip(RoundedCornerShape(9.dp))
-                            .border(2.dp, CapTextPrimary, RoundedCornerShape(9.dp)),
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(
+                                Brush.linearGradient(
+                                    listOf(CapSelectionYellow, Color(0xFFFF9A2E))
+                                )
+                            ),
                         contentAlignment = Alignment.Center
                     ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            Box(
-                                Modifier
-                                    .size(width = 16.dp, height = 3.dp)
-                                    .clip(RoundedCornerShape(2.dp))
-                                    .background(CapTextPrimary)
-                            )
-                            Box(
-                                Modifier
-                                    .size(width = 16.dp, height = 3.dp)
-                                    .clip(RoundedCornerShape(2.dp))
-                                    .background(CapSelectionYellow)
-                            )
-                        }
+                        Icon(
+                            imageVector = Icons.Rounded.MovieCreation,
+                            contentDescription = null,
+                            tint = CapBackground,
+                            modifier = Modifier.size(22.dp)
+                        )
                     }
                     Column {
                         Text(
@@ -160,63 +170,118 @@ fun HomeScreen(
                             color = CapTextPrimary
                         )
                         Text(
-                            text = "Word-level caption studio",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = CapTextTimestamp
+                            text = "Mobile Caption Studio",
+                            fontSize = 12.sp,
+                            color = CapAccentCyan,
+                            fontWeight = FontWeight.Medium
                         )
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(CapSurfaceElevated)
+                        .border(1.dp, CapDivider, RoundedCornerShape(50))
+                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                ) {
+                    Text(
+                        text = "${projects.size} ${if (projects.size == 1) "project" else "projects"}",
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontSize = 11.sp,
+                        color = CapTextSecondary
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(18.dp))
+
+            // ---- Hero New Project Studio Card ----
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(
+                        Brush.linearGradient(
+                            colors = listOf(Color(0xFF1A2336), Color(0xFF121826))
+                        )
+                    )
+                    .border(1.dp, CapDivider, RoundedCornerShape(22.dp))
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "Create captioned video",
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = CapTextPrimary
+                    )
+                    Text(
+                        text = "Import any video, add an .srt file offline or auto-caption, then style with custom fonts, glow, motion & rotation on the timeline.",
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp,
+                        color = CapTextSecondary
+                    )
+                }
+
+                // Feature quick-chips
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    StudioCapabilityChip(Icons.Outlined.Subtitles, "SRT Import", CapAccentCyan)
+                    StudioCapabilityChip(Icons.Outlined.AutoAwesome, "Glow & Motion", CapSelectionYellow)
+                    StudioCapabilityChip(Icons.Rounded.RotateRight, "Rotate + Lock", CapTextSecondary)
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Button(
+                        onClick = onImportVideo,
+                        modifier = Modifier
+                            .weight(1.35f)
+                            .height(52.dp)
+                            .testTag("import_video_button"),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = CapSelectionYellow,
+                            contentColor = CapBackground
+                        )
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.VideoLibrary,
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text("Import video", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    }
+
+                    OutlinedButton(
+                        onClick = onRecordVideo,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(52.dp)
+                            .testTag("record_video_button"),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, CapHandle)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.VideoCall,
+                            contentDescription = null,
+                            tint = CapTextPrimary,
+                            modifier = Modifier.size(21.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text("Record", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = CapTextPrimary)
                     }
                 }
             }
 
             Spacer(Modifier.height(22.dp))
-
-            // Import & Record actions
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Button(
-                    onClick = onImportVideo,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(54.dp)
-                        .testTag("import_video_button"),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = CapTextPrimary,
-                        contentColor = CapBackground
-                    )
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.VideoLibrary,
-                        contentDescription = null,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text("Import video", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                }
-
-                OutlinedButton(
-                    onClick = onRecordVideo,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(54.dp)
-                        .testTag("record_video_button"),
-                    shape = RoundedCornerShape(16.dp),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, CapDivider)
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.VideoCall,
-                        contentDescription = null,
-                        tint = CapTextPrimary,
-                        modifier = Modifier.size(22.dp)
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text("Record", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = CapTextPrimary)
-                }
-            }
-
-            Spacer(Modifier.height(26.dp))
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -224,25 +289,28 @@ fun HomeScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Projects",
+                    text = "Recent projects",
                     style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
                     color = CapTextPrimary
                 )
-                Text(
-                    text = "${projects.size}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = CapTextTimestamp
-                )
+                if (projects.isNotEmpty()) {
+                    Text(
+                        text = "Tap to open timeline",
+                        fontSize = 11.sp,
+                        color = CapTextTimestamp
+                    )
+                }
             }
 
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(10.dp))
 
             if (projects.isEmpty()) {
                 Box(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
-                        .padding(bottom = 32.dp)
+                        .padding(bottom = 24.dp)
                         .clip(RoundedCornerShape(20.dp))
                         .background(CapSheet)
                         .border(1.dp, CapDivider, RoundedCornerShape(20.dp)),
@@ -251,29 +319,29 @@ fun HomeScreen(
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.padding(horizontal = 32.dp)
+                        modifier = Modifier.padding(horizontal = 28.dp)
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(56.dp)
-                                .clip(CircleShape)
-                                .background(CapChip),
+                                .size(60.dp)
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(CapSurfaceElevated),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Outlined.ClosedCaption,
                                 contentDescription = null,
-                                tint = CapSelectionYellow,
-                                modifier = Modifier.size(28.dp)
+                                tint = CapAccentCyan,
+                                modifier = Modifier.size(30.dp)
                             )
                         }
                         Text(
-                            text = "No projects yet",
+                            text = "Your studio is ready",
                             style = MaterialTheme.typography.titleMedium,
                             color = CapTextPrimary
                         )
                         Text(
-                            text = "Import a vertical video or record a clip to generate word-level Hindi, Hinglish, or English captions.",
+                            text = "Tap Import video to start with an .srt subtitle file or create captions directly on the timeline.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = CapTextSecondary,
                             textAlign = TextAlign.Center
@@ -282,7 +350,7 @@ fun HomeScreen(
                 }
             } else {
                 LazyVerticalGrid(
-                    columns = GridCells.Adaptive(minSize = 152.dp),
+                    columns = GridCells.Adaptive(minSize = 158.dp),
                     modifier = Modifier.weight(1f),
                     contentPadding = PaddingValues(bottom = 24.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -301,9 +369,10 @@ fun HomeScreen(
     }
 
     if (pendingImport != null) {
-        LanguagePickerSheet(
+        ProjectImportSheet(
             pendingImport = pendingImport,
             onUpdateOptions = onUpdatePendingOptions,
+            onPickSrt = onPickSrtForPending,
             onStartAutoCaptions = onStartAutoCaptions,
             onSkipCaptions = onSkipCaptions,
             onDismiss = onDismissPendingImport
@@ -339,6 +408,26 @@ fun HomeScreen(
 }
 
 @Composable
+private fun StudioCapabilityChip(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    tint: Color
+) {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(CapBackground.copy(alpha = 0.65f))
+            .border(1.dp, CapDivider, RoundedCornerShape(50))
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(12.dp))
+        Text(label, fontSize = 10.sp, color = CapTextSecondary, fontWeight = FontWeight.Medium)
+    }
+}
+
+@Composable
 private fun ProjectCard(
     project: Project,
     onClick: () -> Unit,
@@ -348,22 +437,22 @@ private fun ProjectCard(
 
     LaunchedEffect(project.videoPath) {
         thumbnail = withContext(Dispatchers.IO) {
-            AudioExtractor.loadThumbnail(project.videoPath, 300, 520)
+            AudioExtractor.loadThumbnail(project.videoPath, 320, 480)
         }
     }
 
     Column(
         modifier = Modifier
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(18.dp))
             .background(CapSheet)
-            .border(1.dp, CapDivider, RoundedCornerShape(16.dp))
+            .border(1.dp, CapDivider, RoundedCornerShape(18.dp))
             .clickable(onClick = onClick)
             .testTag("project_card_${project.id}")
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .aspectRatio(9f / 14f)
+                .aspectRatio(9f / 12.5f)
                 .background(CapBackground)
         ) {
             thumbnail?.let { bmp ->
@@ -385,18 +474,36 @@ private fun ProjectCard(
                 )
             }
 
+            // Duration pill
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .padding(8.dp)
                     .clip(RoundedCornerShape(6.dp))
-                    .background(Color.Black.copy(alpha = 0.72f))
-                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                    .background(Color.Black.copy(alpha = 0.78f))
+                    .padding(horizontal = 7.dp, vertical = 3.dp)
             ) {
                 Text(
                     text = formatTimestampMmSs(project.durationMs),
                     fontFamily = JetBrainsMonoFontFamily,
-                    fontSize = 11.sp,
+                    fontSize = 10.sp,
+                    color = CapSelectionYellow
+                )
+            }
+
+            // Segments badge
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(8.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(Color.Black.copy(alpha = 0.78f))
+                    .padding(horizontal = 6.dp, vertical = 3.dp)
+            ) {
+                Text(
+                    text = "${project.segments.size} cues",
+                    fontFamily = JetBrainsMonoFontFamily,
+                    fontSize = 10.sp,
                     color = CapTextPrimary
                 )
             }
@@ -409,7 +516,7 @@ private fun ProjectCard(
                     modifier = Modifier
                         .size(30.dp)
                         .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.62f)),
+                        .background(Color.Black.copy(alpha = 0.65f)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
@@ -423,7 +530,7 @@ private fun ProjectCard(
         }
 
         Column(
-            modifier = Modifier.padding(10.dp),
+            modifier = Modifier.padding(11.dp),
             verticalArrangement = Arrangement.spacedBy(3.dp)
         ) {
             Text(
@@ -445,9 +552,10 @@ private fun ProjectCard(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun LanguagePickerSheet(
+fun ProjectImportSheet(
     pendingImport: PendingImport,
     onUpdateOptions: ((TranscriptionOptions) -> TranscriptionOptions) -> Unit,
+    onPickSrt: () -> Unit,
     onStartAutoCaptions: () -> Unit,
     onSkipCaptions: () -> Unit,
     onDismiss: () -> Unit
@@ -466,7 +574,7 @@ fun LanguagePickerSheet(
                     .padding(vertical = 12.dp)
                     .size(width = 36.dp, height = 4.dp)
                     .clip(RoundedCornerShape(50))
-                    .background(Color(0xFF5A6170))
+                    .background(CapHandle)
             )
         }
     ) {
@@ -484,7 +592,7 @@ fun LanguagePickerSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("Auto captions", style = MaterialTheme.typography.titleLarge)
+                    Text("Set up captions", style = MaterialTheme.typography.titleLarge)
                     Text(
                         "${pendingImport.metadata.title} • ${formatTimestampMmSs(pendingImport.metadata.durationMs)}",
                         style = MaterialTheme.typography.labelSmall,
@@ -498,8 +606,57 @@ fun LanguagePickerSheet(
                 }
             }
 
-            // Language selector
-            Text("Language", style = MaterialTheme.typography.labelMedium, color = CapTextSecondary)
+            // ---- OPTION 1: Offline .SRT Subtitle Import ----
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(CapAccentCyan.copy(alpha = 0.14f))
+                    .border(1.5.dp, CapAccentCyan.copy(alpha = 0.7f), RoundedCornerShape(16.dp))
+                    .clickable(onClick = onPickSrt)
+                    .padding(horizontal = 16.dp, vertical = 14.dp)
+                    .testTag("import_srt_pending_button"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(CapAccentCyan),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.Outlined.Subtitles,
+                        contentDescription = null,
+                        tint = CapBackground,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        "Import .SRT subtitle file",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.sp,
+                        color = CapTextPrimary
+                    )
+                    Text(
+                        "Works 100% offline • Auto-fixes overlapping timecodes",
+                        fontSize = 11.sp,
+                        color = CapTextSecondary
+                    )
+                }
+                Icon(Icons.Rounded.Add, contentDescription = null, tint = CapAccentCyan)
+            }
+
+            // ---- OPTION 2: AI Auto-Caption ----
+            Text(
+                "Or generate automatically",
+                style = MaterialTheme.typography.labelMedium,
+                color = CapTextTimestamp,
+                modifier = Modifier.padding(top = 4.dp)
+            )
+
             CaptionLanguage.entries.forEach { lang ->
                 val selected = opts.language == lang
                 Row(
@@ -513,31 +670,29 @@ fun LanguagePickerSheet(
                             shape = RoundedCornerShape(14.dp)
                         )
                         .clickable { onUpdateOptions { it.copy(language = lang) } }
-                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                        .padding(horizontal = 14.dp, vertical = 11.dp)
                         .testTag("language_option_${lang.name.lowercase()}"),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column {
-                        Text(lang.displayName, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = CapTextPrimary)
-                        Text(lang.subtitle, fontSize = 12.sp, color = CapTextSecondary)
+                        Text(lang.displayName, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = CapTextPrimary)
+                        Text(lang.subtitle, fontSize = 11.sp, color = CapTextSecondary)
                     }
                     if (selected) {
                         Box(
                             modifier = Modifier
-                                .size(24.dp)
+                                .size(22.dp)
                                 .clip(CircleShape)
                                 .background(CapSelectionYellow),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.Rounded.Check, contentDescription = "Selected", tint = CapBackground, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Rounded.Check, contentDescription = "Selected", tint = CapBackground, modifier = Modifier.size(14.dp))
                         }
                     }
                 }
             }
 
-            // Segment Pacing selector
-            Text("Caption pacing", style = MaterialTheme.typography.labelMedium, color = CapTextSecondary)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -548,9 +703,9 @@ fun LanguagePickerSheet(
                         modifier = Modifier
                             .weight(1f)
                             .clip(RoundedCornerShape(12.dp))
-                            .background(if (selected) CapTextPrimary else CapChip)
+                            .background(if (selected) CapSelectionYellow else CapChip)
                             .clickable { onUpdateOptions { it.copy(pacing = pacing) } }
-                            .padding(vertical = 10.dp, horizontal = 6.dp),
+                            .padding(vertical = 9.dp, horizontal = 6.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Text(
@@ -568,29 +723,16 @@ fun LanguagePickerSheet(
                 }
             }
 
-            // Auto-highlight key words toggle
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(14.dp))
                     .background(CapChip)
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        "Auto-highlight key words",
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = CapTextPrimary
-                    )
-                    Text(
-                        "Emphasize hooks & emotional words in yellow",
-                        fontSize = 11.sp,
-                        color = CapTextSecondary
-                    )
-                }
+                Text("Auto-highlight key words", fontSize = 13.sp, color = CapTextPrimary)
                 Switch(
                     checked = opts.autoHighlight,
                     onCheckedChange = { enabled -> onUpdateOptions { it.copy(autoHighlight = enabled) } },
@@ -601,11 +743,10 @@ fun LanguagePickerSheet(
                 )
             }
 
-            // Optional vocabulary / context hint
             OutlinedTextField(
                 value = opts.contextHint,
                 onValueChange = { hint -> onUpdateOptions { it.copy(contextHint = hint) } },
-                label = { Text("Optional context hint", fontSize = 12.sp) },
+                label = { Text("Context hint (optional)", fontSize = 12.sp) },
                 placeholder = { Text("Song name, creator, brand terms…", color = CapTextTimestamp, fontSize = 12.sp) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
@@ -624,17 +765,17 @@ fun LanguagePickerSheet(
                 onClick = onStartAutoCaptions,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(52.dp)
+                    .height(50.dp)
                     .testTag("auto_captions_button"),
-                shape = RoundedCornerShape(50),
+                shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = CapTextPrimary,
+                    containerColor = CapSelectionYellow,
                     contentColor = CapBackground
                 )
             ) {
                 Icon(Icons.Outlined.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("Generate auto captions", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                Text("Generate auto captions", fontWeight = FontWeight.Bold, fontSize = 14.sp)
             }
 
             TextButton(
@@ -643,7 +784,7 @@ fun LanguagePickerSheet(
                     .align(Alignment.CenterHorizontally)
                     .testTag("skip_captions_button")
             ) {
-                Text("Open editor without captions", color = CapTextSecondary, fontSize = 13.sp)
+                Text("Open blank timeline editor", color = CapTextSecondary, fontSize = 13.sp)
             }
         }
     }

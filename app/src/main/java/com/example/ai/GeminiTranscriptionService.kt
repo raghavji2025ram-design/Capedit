@@ -13,6 +13,7 @@ import com.example.data.model.TranscriptionOptions
 import com.example.data.model.Word
 import com.example.media.AudioChunk
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.QuotaExceededException
@@ -171,6 +172,18 @@ class GeminiTranscriptionService(private val context: Context) {
         )
     }
 
+    private fun ensureFirebaseInitialized() {
+        if (FirebaseApp.getApps(context).isEmpty()) {
+            val initialized = FirebaseApp.initializeApp(context)
+            if (initialized == null || FirebaseApp.getApps(context).isEmpty()) {
+                throw IllegalStateException(
+                    "Firebase config (app/google-services.json) is missing in this APK build. " +
+                        "Please upload app/google-services.json to your GitHub repo and rebuild the APK."
+                )
+            }
+        }
+    }
+
     fun isNetworkAvailable(): Boolean {
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
             ?: return false
@@ -220,6 +233,7 @@ class GeminiTranscriptionService(private val context: Context) {
         if (!isNetworkAvailable()) {
             throw IllegalStateException("No internet connection. Editing works offline, but transcription needs a connection.")
         }
+        ensureFirebaseInitialized()
         if (chunks.isEmpty()) {
             throw IllegalStateException("No audio clips were extracted for transcription.")
         }
@@ -404,6 +418,7 @@ class GeminiTranscriptionService(private val context: Context) {
         if (!isNetworkAvailable()) {
             throw IllegalStateException("No internet connection for AI auto-highlighting.")
         }
+        ensureFirebaseInitialized()
         val flatWords = segments.flatMap { it.words }
         if (flatWords.isEmpty()) return segments
 

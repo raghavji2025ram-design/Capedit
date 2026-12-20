@@ -64,6 +64,7 @@ data class PendingImport(
 data class TranscriptionUiState(
     val stage: TranscriptionStage = TranscriptionStage.IDLE,
     val message: String = "",
+    val progress: Float = 0f,
     val error: String? = null,
     val projectTitle: String = "",
     val options: TranscriptionOptions = TranscriptionOptions()
@@ -238,6 +239,7 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
         _transcriptionState.value = TranscriptionUiState(
             stage = TranscriptionStage.EXTRACTING_AUDIO,
             message = "Extracting & optimizing audio…",
+            progress = 0.05f,
             error = null,
             projectTitle = metadata.title,
             options = options
@@ -249,7 +251,7 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
                 val extractRes = AudioExtractor.extractAudioChunks(
                     context = context,
                     videoPath = metadata.localFile.absolutePath,
-                    durationMs = metadata.durationMs
+                    totalDurationMs = metadata.durationMs
                 )
                 tempChunks = extractRes.getOrThrow()
 
@@ -257,9 +259,9 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
                     chunks = tempChunks,
                     totalDurationMs = metadata.durationMs,
                     options = options,
-                    onStageChanged = { stage, msg ->
+                    onStageChanged = { stage, msg, progress ->
                         _transcriptionState.update {
-                            it.copy(stage = stage, message = msg, error = null)
+                            it.copy(stage = stage, message = msg, progress = progress, error = null)
                         }
                     }
                 )
@@ -278,7 +280,7 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
 
                 repository.saveProject(project)
                 _transcriptionState.update {
-                    it.copy(stage = TranscriptionStage.COMPLETED, message = "Ready!")
+                    it.copy(stage = TranscriptionStage.COMPLETED, message = "Ready!", progress = 1f)
                 }
                 openProject(project)
             } catch (e: CancellationException) {
@@ -719,6 +721,39 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
         )
         _currentProject.value = updated
         scheduleAutosave(updated)
+    }
+
+    fun autoHighlightCurrentProject() {
+        val current = _currentProject.value ?: return
+        if (current.segments.isEmpty()) {
+            _toastMessage.value = "Add captions first before auto-highlighting."
+            return
+        }
+        viewModelScope.launch {
+            _toastMessage.value = "Picking key emphasis words…"
+            try {
+                val highlighted = transcriptionService.applyAiEmphasisHighlights(
+                    segments = current.segments,
+                    baseGlobalStyle = current.globalStyle
+                )
+                pushSnapshotAndApply { it.copy(segments = highlighted) }
+                _toastMessage.value = "AI emphasis highlights applied"
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _toastMessage.value = e.localizedMessage ?: "Auto-highlight failed."
+            }
+        }
+    }
+
+    fun rebalanceSegmentsAndFixTiming() {
+        val current = _currentProject.value ?: return
+        val flatWords = current.segments.flatMap { it.words }
+        if (flatWords.isEmpty()) return
+        val repaired = transcriptionService.sanitizeTimestamps(flatWords, current.durationMs)
+        val resegmented = transcriptionService.buildSegments(repaired)
+        pushSnapshotAndApply { it.copy(segments = resegmented) }
+        _toastMessage.value = "Re-balanced ${resegmented.size} segments"
     }
 
     fun applyAnimationToAllSegments(animation: CaptionAnimation, durationMs: Long) {

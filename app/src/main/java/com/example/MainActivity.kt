@@ -213,6 +213,8 @@ class MainActivity : ComponentActivity() {
                                 onBeginBoxDrag = viewModel::beginBoxDrag,
                                 onUpdateBoxOffset = viewModel::updateBoxOffset,
                                 onApplyAnimationAll = viewModel::applyAnimationToAllSegments,
+                                onAutoHighlight = viewModel::autoHighlightCurrentProject,
+                                onRebalanceSegments = viewModel::rebalanceSegmentsAndFixTiming,
                                 onReTranscribe = viewModel::reTranscribeCurrentProject,
                                 onAddSwatch = viewModel::addCustomSwatch,
                                 onDeleteSwatch = viewModel::deleteCustomSwatch,

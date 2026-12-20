@@ -297,11 +297,12 @@ object CaptionExporter {
             var lastVideoPtsUs = -1L
 
             fun drainEncoder(endOfStream: Boolean) {
+                var emptyRetries = 0
                 while (true) {
                     val status = encoder.dequeueOutputBuffer(bufferInfo, if (endOfStream) 10_000L else 0L)
                     when {
                         status == MediaCodec.INFO_TRY_AGAIN_LATER -> {
-                            if (!endOfStream) break
+                            if (!endOfStream || ++emptyRetries > 80) break
                         }
                         status == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
                             if (!muxerStarted) {
@@ -363,14 +364,19 @@ object CaptionExporter {
 
                 var inIdx = encoder.dequeueInputBuffer(20_000L)
                 while (inIdx < 0) {
+                    currentCoroutineContext().ensureActive()
                     drainEncoder(false)
                     inIdx = encoder.dequeueInputBuffer(20_000L)
                 }
 
                 val inputImage = encoder.getInputImage(inIdx)
                 if (inputImage != null) {
-                    frameBitmap.getPixels(argbPixels, 0, EXPORT_W, 0, 0, EXPORT_W, EXPORT_H)
-                    fillYuv420ImageFromArgb(inputImage, argbPixels, EXPORT_W, EXPORT_H)
+                    try {
+                        frameBitmap.getPixels(argbPixels, 0, EXPORT_W, 0, 0, EXPORT_W, EXPORT_H)
+                        fillYuv420ImageFromArgb(inputImage, argbPixels, EXPORT_W, EXPORT_H)
+                    } finally {
+                        inputImage.close()
+                    }
                     encoder.queueInputBuffer(inIdx, 0, EXPORT_W * EXPORT_H * 3 / 2, ptsUs, 0)
                 } else {
                     val inBuf = encoder.getInputBuffer(inIdx)
@@ -409,13 +415,19 @@ object CaptionExporter {
             // Mux original AAC audio with strict monotonic PTS
             if (muxerStarted && audioTrackIn >= 0 && audioTrackOut >= 0) {
                 onProgress(0.95f, "Muxing original audio…")
-                val buf = ByteBuffer.allocate(512 * 1024)
+                val af = audioExtractor.getTrackFormat(audioTrackIn)
+                val maxAudioBytes = if (af.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE)) {
+                    af.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE).coerceAtLeast(512 * 1024)
+                } else 512 * 1024
+                val buf = ByteBuffer.allocate(maxAudioBytes)
                 val info = MediaCodec.BufferInfo()
                 var lastAudioPtsUs = -1L
+                val maxDurationUs = project.durationMs * 1000L + 250_000L
                 while (true) {
                     val size = audioExtractor.readSampleData(buf, 0)
                     if (size < 0) break
                     val rawPts = audioExtractor.sampleTime.coerceAtLeast(0L)
+                    if (rawPts > maxDurationUs) break
                     val safePts = if (rawPts <= lastAudioPtsUs) lastAudioPtsUs + 1L else rawPts
                     lastAudioPtsUs = safePts
                     info.offset = 0

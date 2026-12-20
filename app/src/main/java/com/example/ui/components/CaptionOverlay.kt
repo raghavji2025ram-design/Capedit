@@ -64,6 +64,7 @@ fun CaptionOverlay(
     val activeSegment = project.segments.firstOrNull { playbackMs in it.start..it.end }
         ?: if (showBoundingBox) {
             project.segments.firstOrNull { seg -> seg.words.any { it.id in selectedWordIds } }
+                ?: project.segments.firstOrNull()
         } else null
 
     if (activeSegment == null || activeSegment.words.isEmpty()) return

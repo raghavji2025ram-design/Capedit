@@ -26,6 +26,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -39,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ai.TranscriptionStage
 import com.example.data.model.CaptionLanguage
+import com.example.ui.theme.CapActiveSegment
 import com.example.ui.theme.CapBackground
 import com.example.ui.theme.CapChip
 import com.example.ui.theme.CapDanger
@@ -49,6 +51,7 @@ import com.example.ui.theme.CapSuccess
 import com.example.ui.theme.CapTextDisabled
 import com.example.ui.theme.CapTextPrimary
 import com.example.ui.theme.CapTextSecondary
+import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.viewmodel.TranscriptionUiState
 
 @Composable
@@ -61,15 +64,15 @@ fun ProcessingScreen(
     BackHandler { onCancel() }
 
     val steps = buildList {
-        add(TranscriptionStage.EXTRACTING_AUDIO to "Extract & optimize audio")
+        add(TranscriptionStage.EXTRACTING_AUDIO to "Extract audio track")
         add(TranscriptionStage.TRANSCRIBING to "Transcribe with word timestamps")
         if (state.options.language == CaptionLanguage.HINGLISH) {
-            add(TranscriptionStage.TRANSLITERATING to "Transliterate Hindi → Hinglish")
+            add(TranscriptionStage.TRANSLITERATING to "Transliterate Hindi → Roman")
         }
+        add(TranscriptionStage.SEGMENTING to "Balance caption segments")
         if (state.options.autoHighlight) {
-            add(TranscriptionStage.ENHANCING to "Highlight key emphasis words")
+            add(TranscriptionStage.HIGHLIGHTING to "Highlight key emphasis words")
         }
-        add(TranscriptionStage.SEGMENTING to "Build ${state.options.pacing.displayName.lowercase()} segments")
     }
 
     val currentOrdinal = steps.indexOfFirst { it.first == state.stage }.let {
@@ -82,7 +85,6 @@ fun ProcessingScreen(
             .background(CapBackground)
             .safeDrawingPadding()
     ) {
-        // Top close
         IconButton(
             onClick = onCancel,
             modifier = Modifier
@@ -159,7 +161,8 @@ fun ProcessingScreen(
 
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
                         text = state.message.ifEmpty { "Processing video…" },
@@ -168,13 +171,27 @@ fun ProcessingScreen(
                         textAlign = TextAlign.Center
                     )
                     Text(
-                        text = "${state.options.language.displayName} • ${state.options.pacing.displayName} • ${state.projectTitle}",
+                        text = "${state.options.language.displayName} • ${state.projectTitle}",
                         style = MaterialTheme.typography.labelMedium,
                         color = CapTextSecondary
                     )
+                    Spacer(Modifier.height(4.dp))
+                    LinearProgressIndicator(
+                        progress = { state.progress.coerceIn(0f, 1f) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(50)),
+                        color = CapSelectionYellow,
+                        trackColor = CapActiveSegment
+                    )
+                    Text(
+                        text = "${(state.progress.coerceIn(0f, 1f) * 100).toInt()}%",
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontSize = 11.sp,
+                        color = CapTextSecondary
+                    )
                 }
-
-                Spacer(Modifier.height(4.dp))
 
                 Column(
                     modifier = Modifier

@@ -240,8 +240,10 @@ object CaptionCanvasRenderer {
                     isUnderlineText = st.underline
                     if (st.hasGradient) {
                         val rad = Math.toRadians(st.gradientAngle.toDouble())
-                        val dx = cos(rad).toFloat() * mw.width * 0.5f
-                        val dy = sin(rad).toFloat() * (mw.descent - mw.ascent) * 0.5f
+                        val halfDiag = kotlin.math.hypot(mw.width * 0.5, (mw.descent - mw.ascent) * 0.5).toFloat()
+                            .coerceAtLeast(1f)
+                        val dx = cos(rad).toFloat() * halfDiag
+                        val dy = sin(rad).toFloat() * halfDiag
                         val c1 = applyAlpha(parseHexColorInt(st.gradientStart, Color.WHITE), globalAlpha)
                         val c2 = applyAlpha(parseHexColorInt(st.gradientEnd, Color.YELLOW), globalAlpha)
                         shader = LinearGradient(

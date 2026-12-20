@@ -36,8 +36,10 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Redo
 import androidx.compose.material.icons.automirrored.rounded.Undo
@@ -66,6 +68,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -88,6 +92,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.CaptionLanguage
+import com.example.data.model.CaptionPacing
 import com.example.data.model.CaptionPosition
 import com.example.data.model.CustomFont
 import com.example.data.model.CustomSwatch
@@ -96,6 +101,7 @@ import com.example.data.model.ExportFormat
 import com.example.data.model.Project
 import com.example.data.model.Segment
 import com.example.data.model.Style
+import com.example.data.model.TranscriptionOptions
 import com.example.data.model.Word
 import com.example.data.model.formatTimestampDetailed
 import com.example.data.model.formatTimestampMmSs
@@ -179,9 +185,12 @@ fun EditorScreen(
     onClearHighlightSelected: () -> Unit,
     onUpdateGlobalStyle: ((Style) -> Style) -> Unit,
     onSelectPositionPreset: (CaptionPosition) -> Unit,
+    onBeginBoxDrag: () -> Unit,
     onUpdateBoxOffset: (Float, Float) -> Unit,
     onApplyAnimationAll: (com.example.data.model.CaptionAnimation, Long) -> Unit,
-    onReTranscribe: (CaptionLanguage) -> Unit,
+    onAutoHighlight: () -> Unit,
+    onRebalanceSegments: () -> Unit,
+    onReTranscribe: (TranscriptionOptions) -> Unit,
     onAddSwatch: (String) -> Unit,
     onDeleteSwatch: (String) -> Unit,
     onUploadFont: () -> Unit,
@@ -343,6 +352,7 @@ fun EditorScreen(
                             playbackMs = playbackMs,
                             showBoundingBox = !isFullscreen,
                             selectedWordIds = selectedWordIds,
+                            onDragStart = onBeginBoxDrag,
                             onDragOffset = onUpdateBoxOffset,
                             modifier = Modifier.fillMaxSize()
                         )
@@ -486,6 +496,7 @@ fun EditorScreen(
                                         "Delete",
                                         tint = CapDanger
                                     ) {
+                                        rangeAnchorWordId = null
                                         onDeleteSelectedWords()
                                     }
                                     IconButton(onClick = {
@@ -674,7 +685,10 @@ fun EditorScreen(
                     ModePillTab(
                         label = "Edit",
                         selected = editorMode == EditorMode.EDIT,
-                        onClick = { onSetMode(EditorMode.EDIT) },
+                        onClick = {
+                            rangeAnchorWordId = null
+                            onSetMode(EditorMode.EDIT)
+                        },
                         modifier = Modifier
                             .weight(1f)
                             .testTag("mode_edit_pill")
@@ -682,7 +696,10 @@ fun EditorScreen(
                     ModePillTab(
                         label = "Highlight",
                         selected = editorMode == EditorMode.HIGHLIGHT,
-                        onClick = { onSetMode(EditorMode.HIGHLIGHT) },
+                        onClick = {
+                            rangeAnchorWordId = null
+                            onSetMode(EditorMode.HIGHLIGHT)
+                        },
                         modifier = Modifier
                             .weight(1f)
                             .testTag("mode_highlight_pill")
@@ -721,6 +738,20 @@ fun EditorScreen(
                             onClick = {
                                 showOverflowMenu = false
                                 addWordDialogVisible = true
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("AI auto-highlight", color = CapTextPrimary) },
+                            onClick = {
+                                showOverflowMenu = false
+                                onAutoHighlight()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Re-balance & fix timing", color = CapTextPrimary) },
+                            onClick = {
+                                showOverflowMenu = false
+                                onRebalanceSegments()
                             }
                         )
                         DropdownMenuItem(
@@ -860,11 +891,18 @@ fun EditorScreen(
                 )
             },
             confirmButton = {
-                TextButton(onClick = {
-                    onUpdateWordText(word.id, text)
-                    editingWordDialog = null
-                }) {
-                    Text("Save", color = CapSelectionYellow, fontWeight = FontWeight.SemiBold)
+                TextButton(
+                    enabled = text.isNotBlank(),
+                    onClick = {
+                        onUpdateWordText(word.id, text)
+                        editingWordDialog = null
+                    }
+                ) {
+                    Text(
+                        "Save",
+                        color = if (text.isNotBlank()) CapSelectionYellow else CapTextDisabled,
+                        fontWeight = FontWeight.SemiBold
+                    )
                 }
             },
             dismissButton = {
@@ -894,7 +932,8 @@ fun EditorScreen(
                     Slider(
                         value = startMs.coerceIn(0f, maxDur),
                         onValueChange = {
-                            startMs = it
+                            val clampedStart = it.coerceIn(0f, (maxDur - 100f).coerceAtLeast(0f))
+                            startMs = clampedStart
                             if (endMs < startMs + 100f) endMs = (startMs + 100f).coerceAtMost(maxDur)
                         },
                         valueRange = 0f..maxDur,
@@ -909,7 +948,8 @@ fun EditorScreen(
                     Slider(
                         value = endMs.coerceIn(0f, maxDur),
                         onValueChange = {
-                            endMs = it
+                            val clampedEnd = it.coerceIn(100f.coerceAtMost(maxDur), maxDur)
+                            endMs = clampedEnd
                             if (startMs > endMs - 100f) startMs = (endMs - 100f).coerceAtLeast(0f)
                         },
                         valueRange = 0f..maxDur,
@@ -954,11 +994,18 @@ fun EditorScreen(
                 )
             },
             confirmButton = {
-                TextButton(onClick = {
-                    onAddManualWord(newWordText)
-                    addWordDialogVisible = false
-                }) {
-                    Text("Add", color = CapSelectionYellow, fontWeight = FontWeight.SemiBold)
+                TextButton(
+                    enabled = newWordText.isNotBlank(),
+                    onClick = {
+                        onAddManualWord(newWordText)
+                        addWordDialogVisible = false
+                    }
+                ) {
+                    Text(
+                        "Add",
+                        color = if (newWordText.isNotBlank()) CapSelectionYellow else CapTextDisabled,
+                        fontWeight = FontWeight.SemiBold
+                    )
                 }
             },
             dismissButton = {
@@ -970,35 +1017,125 @@ fun EditorScreen(
     }
 
     if (retranscribeDialogVisible) {
+        var opts by remember(project.id) {
+            mutableStateOf(TranscriptionOptions(language = project.language))
+        }
         AlertDialog(
             onDismissRequest = { retranscribeDialogVisible = false },
             containerColor = CapSheet,
             title = { Text("Re-transcribe audio", color = CapTextPrimary) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text("Language", color = CapTextSecondary, fontSize = 12.sp)
                     CaptionLanguage.entries.forEach { lang ->
+                        val selected = opts.language == lang
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(12.dp))
-                                .background(CapChip)
-                                .clickable {
-                                    retranscribeDialogVisible = false
-                                    onReTranscribe(lang)
-                                }
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                                .background(if (selected) CapActiveSegment else CapChip)
+                                .border(
+                                    width = if (selected) 1.5.dp else 1.dp,
+                                    color = if (selected) CapSelectionYellow else CapDivider,
+                                    shape = RoundedCornerShape(12.dp)
+                                )
+                                .clickable { opts = opts.copy(language = lang) }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column {
-                                Text(lang.displayName, color = CapTextPrimary, fontWeight = FontWeight.SemiBold)
-                                Text(lang.subtitle, color = CapTextSecondary, fontSize = 12.sp)
+                                Text(lang.displayName, color = CapTextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                                Text(lang.subtitle, color = CapTextSecondary, fontSize = 11.sp)
+                            }
+                            if (selected) {
+                                Icon(
+                                    Icons.Rounded.Check,
+                                    contentDescription = "Selected",
+                                    tint = CapSelectionYellow,
+                                    modifier = Modifier.size(18.dp)
+                                )
                             }
                         }
                     }
+
+                    Text("Caption pacing", color = CapTextSecondary, fontSize = 12.sp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        CaptionPacing.entries.forEach { pacing ->
+                            val selected = opts.pacing == pacing
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (selected) CapTextPrimary else CapChip)
+                                    .clickable { opts = opts.copy(pacing = pacing) }
+                                    .padding(vertical = 8.dp, horizontal = 4.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Text(
+                                    pacing.displayName,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (selected) CapBackground else CapTextPrimary
+                                )
+                                Text(
+                                    "${pacing.minWords}-${pacing.maxWords}w",
+                                    fontSize = 10.sp,
+                                    color = if (selected) CapBackground.copy(alpha = 0.72f) else CapTextTimestamp
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(CapChip)
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("Auto-highlight key words", color = CapTextPrimary, fontSize = 13.sp)
+                        Switch(
+                            checked = opts.autoHighlight,
+                            onCheckedChange = { opts = opts.copy(autoHighlight = it) },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = CapBackground,
+                                checkedTrackColor = CapSelectionYellow
+                            )
+                        )
+                    }
+
+                    OutlinedTextField(
+                        value = opts.contextHint,
+                        onValueChange = { opts = opts.copy(contextHint = it) },
+                        placeholder = { Text("Context hint (optional)", color = CapTextTimestamp, fontSize = 12.sp) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = CapSelectionYellow,
+                            unfocusedBorderColor = CapDivider,
+                            focusedTextColor = CapTextPrimary,
+                            unfocusedTextColor = CapTextPrimary
+                        )
+                    )
                 }
             },
-            confirmButton = {},
+            confirmButton = {
+                TextButton(onClick = {
+                    retranscribeDialogVisible = false
+                    onReTranscribe(opts)
+                }) {
+                    Text("Generate", color = CapSelectionYellow, fontWeight = FontWeight.SemiBold)
+                }
+            },
             dismissButton = {
                 TextButton(onClick = { retranscribeDialogVisible = false }) {
                     Text("Cancel", color = CapTextSecondary)

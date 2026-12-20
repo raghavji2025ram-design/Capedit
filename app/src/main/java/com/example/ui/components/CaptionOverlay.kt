@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -55,6 +57,7 @@ fun CaptionOverlay(
     playbackMs: Long,
     showBoundingBox: Boolean,
     selectedWordIds: Set<String>,
+    onDragStart: () -> Unit = {},
     onDragOffset: (Float, Float) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -66,10 +69,16 @@ fun CaptionOverlay(
     if (activeSegment == null || activeSegment.words.isEmpty()) return
 
     val density = LocalDensity.current
+    val latestOffsetX by rememberUpdatedState(project.boxOffsetX)
+    val latestOffsetY by rememberUpdatedState(project.boxOffsetY)
+    val latestOnDragStart by rememberUpdatedState(onDragStart)
+    val latestOnDragOffset by rememberUpdatedState(onDragOffset)
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val boxW = with(density) { maxWidth.toPx() }
         val boxH = with(density) { maxHeight.toPx() }
+        val latestBoxW by rememberUpdatedState(boxW)
+        val latestBoxH by rememberUpdatedState(boxH)
 
         // Keep caption text scaled harmoniously inside compact 9:16 preview card
         val previewScale = (maxWidth.value / 340f).coerceIn(0.45f, 1.15f)
@@ -121,12 +130,15 @@ fun CaptionOverlay(
                     )
                 }
                 .pointerInput(project.id) {
-                    detectDragGestures { change, dragAmount ->
-                        change.consume()
-                        val nx = (project.boxOffsetX + dragAmount.x / boxW.coerceAtLeast(1f))
-                        val ny = (project.boxOffsetY + dragAmount.y / boxH.coerceAtLeast(1f))
-                        onDragOffset(nx, ny)
-                    }
+                    detectDragGestures(
+                        onDragStart = { latestOnDragStart() },
+                        onDrag = { change, dragAmount ->
+                            change.consume()
+                            val nx = latestOffsetX + dragAmount.x / latestBoxW.coerceAtLeast(1f)
+                            val ny = latestOffsetY + dragAmount.y / latestBoxH.coerceAtLeast(1f)
+                            latestOnDragOffset(nx, ny)
+                        }
+                    )
                 }
                 .then(
                     if (showBoundingBox) {

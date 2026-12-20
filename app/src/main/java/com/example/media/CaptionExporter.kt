@@ -9,6 +9,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
+import android.media.Image
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaExtractor
@@ -23,7 +24,6 @@ import androidx.core.content.FileProvider
 import com.example.data.model.CaptionAnimation
 import com.example.data.model.ExportFormat
 import com.example.data.model.Project
-import com.example.data.model.effectiveStyleFor
 import com.example.data.model.parseHexColorInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -110,10 +110,16 @@ object CaptionExporter {
 
     fun buildSrt(project: Project): String {
         val sb = StringBuilder()
-        project.segments.forEachIndexed { idx, seg ->
-            val text = seg.words.joinToString(" ") { it.visibleText }
-            sb.append(idx + 1).append("\n")
-            sb.append(formatSrtTime(seg.start)).append(" --> ").append(formatSrtTime(seg.end)).append("\n")
+        var index = 1
+        var lastEnd = 0L
+        project.segments.sortedBy { it.start }.forEach { seg ->
+            val text = seg.words.joinToString(" ") { it.visibleText }.trim()
+            if (text.isEmpty()) return@forEach
+            val safeStart = seg.start.coerceAtLeast(lastEnd)
+            val safeEnd = seg.end.coerceAtLeast(safeStart + 100L)
+            lastEnd = safeEnd
+            sb.append(index++).append("\n")
+            sb.append(formatSrtTime(safeStart)).append(" --> ").append(formatSrtTime(safeEnd)).append("\n")
             sb.append(text).append("\n\n")
         }
         return sb.toString()
@@ -127,13 +133,14 @@ object CaptionExporter {
         val boldFlag = if (g.bold) -1 else 0
         val italicFlag = if (g.italic) -1 else 0
         val underlineFlag = if (g.underline) -1 else 0
+        val borderStyle = if (!g.boxColor.isNullOrBlank()) 3 else 1
         val fontSizePx = (g.size * 2.8f).toInt().coerceIn(28, 160)
         val posX = (EXPORT_W * (0.5f + project.boxOffsetX)).toInt()
         val posY = (EXPORT_H * (0.5f + project.boxOffsetY)).toInt()
 
         val sb = StringBuilder()
         sb.appendLine("[Script Info]")
-        sb.appendLine("Title: ${project.title}")
+        sb.appendLine("Title: ${project.title.replace("\n", " ")}")
         sb.appendLine("ScriptType: v4.00+")
         sb.appendLine("PlayResX: $EXPORT_W")
         sb.appendLine("PlayResY: $EXPORT_H")
@@ -141,38 +148,49 @@ object CaptionExporter {
         sb.appendLine()
         sb.appendLine("[V4+ Styles]")
         sb.appendLine("Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding")
-        sb.appendLine("Style: Default,${g.fontFamily},$fontSizePx,$primaryAss,&H00FFFFFF,$outlineAss,$backAss,$boldFlag,$italicFlag,$underlineFlag,0,100,100,0,0,1,${g.outlineWidth.toInt()},${if (g.shadow) 2 else 0},5,40,40,40,1")
+        sb.appendLine("Style: Default,${g.fontFamily},$fontSizePx,$primaryAss,&H00FFFFFF,$outlineAss,$backAss,$boldFlag,$italicFlag,$underlineFlag,0,100,100,0,0,$borderStyle,${g.outlineWidth.toInt()},${if (g.shadow) 2 else 0},5,40,40,40,1")
         sb.appendLine()
         sb.appendLine("[Events]")
         sb.appendLine("Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text")
 
-        for (seg in project.segments) {
+        for (seg in project.segments.sortedBy { it.start }) {
+            if (seg.words.isEmpty()) continue
             val animTag = when (seg.animation) {
-                CaptionAnimation.FADE -> "\\fad(${seg.animationDurationMs},120)"
-                CaptionAnimation.POP_IN -> "\\fscx60\\fscy60\\t(0,${seg.animationDurationMs},\\fscx100\\fscy100)"
-                else -> ""
+                CaptionAnimation.FADE -> "\\pos($posX,$posY)\\fad(${seg.animationDurationMs},120)"
+                CaptionAnimation.POP_IN -> "\\pos($posX,$posY)\\fscx60\\fscy60\\t(0,${seg.animationDurationMs},\\fscx100\\fscy100)"
+                CaptionAnimation.SLIDE_UP -> "\\move($posX,${posY + 42},$posX,$posY,0,${seg.animationDurationMs})\\fad(${(seg.animationDurationMs / 2).coerceAtLeast(80L)},0)"
+                else -> "\\pos($posX,$posY)"
             }
             val lineText = buildString {
-                append("{\\an5\\pos($posX,$posY)$animTag}")
+                append("{\\an5$animTag}")
                 seg.words.forEachIndexed { idx, w ->
                     if (idx > 0) append(" ")
+                    val escaped = escapeAssText(w.visibleText)
                     val st = w.style
                     if (st != null) {
                         val c = argbToAssColor(parseHexColorInt(st.gradientStart ?: st.textColor, Color.WHITE))
                         val oc = argbToAssColor(parseHexColorInt(st.outlineColor, Color.BLACK))
                         val fs = (st.size * 2.8f).toInt().coerceIn(28, 180)
                         append("{\\fn${st.fontFamily}\\fs$fs\\b${if (st.bold) 1 else 0}\\i${if (st.italic) 1 else 0}\\u${if (st.underline) 1 else 0}\\1c$c\\3c$oc\\bord${st.outlineWidth.toInt()}}")
-                        append(w.visibleText)
+                        append(escaped)
                         append("{\\r}")
                     } else {
-                        append(w.visibleText)
+                        append(escaped)
                     }
                 }
             }
-            sb.appendLine("Dialogue: 0,${formatAssTime(seg.start)},${formatAssTime(seg.end)},Default,,0,0,0,,$lineText")
+            val safeEnd = seg.end.coerceAtLeast(seg.start + 100L)
+            sb.appendLine("Dialogue: 0,${formatAssTime(seg.start)},${formatAssTime(safeEnd)},Default,,0,0,0,,$lineText")
         }
         return sb.toString()
     }
+
+    private fun escapeAssText(raw: String): String =
+        raw.replace("\\", "\\\\")
+            .replace("{", "(")
+            .replace("}", ")")
+            .replace("\r\n", "\\N")
+            .replace("\n", "\\N")
 
     private suspend fun exportTransparentPngZip(
         context: Context,
@@ -181,13 +199,17 @@ object CaptionExporter {
         safeTitle: String,
         onProgress: (Float, String) -> Unit
     ): File {
-        val zipFile = File(exportDir, "${safeTitle}_overlay_png.zip")
         val frameMs = 1000L / EXPORT_FPS
         val totalFrames = ((project.durationMs / frameMs).toInt()).coerceAtLeast(1)
         val activeFrames = (0 until totalFrames).filter { f ->
             val t = f * frameMs
             project.segments.any { t in it.start..it.end }
         }
+        if (activeFrames.isEmpty()) {
+            error("No caption segments to export as overlay frames.")
+        }
+
+        val zipFile = File(exportDir, "${safeTitle}_overlay_png.zip")
         val bitmap = Bitmap.createBitmap(EXPORT_W, EXPORT_H, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
 
@@ -204,7 +226,7 @@ object CaptionExporter {
                 zos.closeEntry()
                 manifest.append("$entryName,$t\n")
                 if (idx % 5 == 0 || idx == activeFrames.lastIndex) {
-                    val progress = (idx + 1).toFloat() / activeFrames.size.coerceAtLeast(1)
+                    val progress = (idx + 1).toFloat() / activeFrames.size
                     onProgress(progress, "Rendering PNG frame ${idx + 1}/${activeFrames.size}…")
                 }
             }
@@ -216,6 +238,10 @@ object CaptionExporter {
         return zipFile
     }
 
+    /**
+     * Renders burned-in 1080x1920 30fps MP4 with exact frame presentation timestamps
+     * via COLOR_FormatYUV420Flexible ByteBuffer/Image encoder so video speed strictly matches audio.
+     */
     private suspend fun exportBurnedInMp4(
         context: Context,
         project: Project,
@@ -227,15 +253,14 @@ object CaptionExporter {
         if (outFile.exists()) outFile.delete()
 
         val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, EXPORT_W, EXPORT_H).apply {
-            setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
-            setInteger(MediaFormat.KEY_BIT_RATE, 6_000_000)
+            setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible)
+            setInteger(MediaFormat.KEY_BIT_RATE, 5_500_000)
             setInteger(MediaFormat.KEY_FRAME_RATE, EXPORT_FPS)
             setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
         }
 
         val encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
         encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-        val inputSurface = encoder.createInputSurface()
         encoder.start()
 
         val muxer = MediaMuxer(outFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
@@ -246,12 +271,17 @@ object CaptionExporter {
         var audioTrackIn = -1
         var muxerStarted = false
 
+        val frameBitmap = Bitmap.createBitmap(EXPORT_W, EXPORT_H, Bitmap.Config.ARGB_8888)
+        val frameCanvas = Canvas(frameBitmap)
+        val argbPixels = IntArray(EXPORT_W * EXPORT_H)
+
         try {
             retriever.setDataSource(project.videoPath)
             audioExtractor.setDataSource(project.videoPath)
             for (i in 0 until audioExtractor.trackCount) {
                 val tf = audioExtractor.getTrackFormat(i)
-                if (tf.getString(MediaFormat.KEY_MIME).orEmpty().startsWith("audio/")) {
+                val mime = tf.getString(MediaFormat.KEY_MIME).orEmpty()
+                if (mime.startsWith("audio/") && (mime.contains("mp4a") || mime.contains("aac"))) {
                     audioTrackIn = i
                     audioTrackOut = muxer.addTrack(tf)
                     audioExtractor.selectTrack(i)
@@ -262,32 +292,37 @@ object CaptionExporter {
             val totalFrames = ((project.durationMs * EXPORT_FPS) / 1000L).toInt().coerceAtLeast(1)
             val bufferInfo = MediaCodec.BufferInfo()
             val bgPaint = Paint(Paint.FILTER_BITMAP_FLAG)
-
-            // Cache video frame slightly (15fps video sampling blended over 30fps crisp caption animation)
             var lastVideoFrame: Bitmap? = null
             var lastSampleFrameIndex = -99
+            var lastVideoPtsUs = -1L
 
             fun drainEncoder(endOfStream: Boolean) {
-                if (endOfStream) encoder.signalEndOfInputStream()
                 while (true) {
-                    val status = encoder.dequeueOutputBuffer(bufferInfo, 10_000L)
+                    val status = encoder.dequeueOutputBuffer(bufferInfo, if (endOfStream) 10_000L else 0L)
                     when {
                         status == MediaCodec.INFO_TRY_AGAIN_LATER -> {
                             if (!endOfStream) break
                         }
                         status == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
-                            videoTrackIndex = muxer.addTrack(encoder.outputFormat)
-                            muxer.start()
-                            muxerStarted = true
+                            if (!muxerStarted) {
+                                videoTrackIndex = muxer.addTrack(encoder.outputFormat)
+                                muxer.start()
+                                muxerStarted = true
+                            }
                         }
                         status >= 0 -> {
                             val outBuf = encoder.getOutputBuffer(status)
-                            if (outBuf != null && bufferInfo.size > 0 && muxerStarted) {
-                                if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0) {
-                                    outBuf.position(bufferInfo.offset)
-                                    outBuf.limit(bufferInfo.offset + bufferInfo.size)
-                                    muxer.writeSampleData(videoTrackIndex, outBuf, bufferInfo)
-                                }
+                            if (outBuf != null && bufferInfo.size > 0 && muxerStarted &&
+                                (bufferInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0
+                            ) {
+                                outBuf.position(bufferInfo.offset)
+                                outBuf.limit(bufferInfo.offset + bufferInfo.size)
+                                val safePts = if (bufferInfo.presentationTimeUs <= lastVideoPtsUs) {
+                                    lastVideoPtsUs + 1L
+                                } else bufferInfo.presentationTimeUs
+                                lastVideoPtsUs = safePts
+                                bufferInfo.presentationTimeUs = safePts
+                                muxer.writeSampleData(videoTrackIndex, outBuf, bufferInfo)
                             }
                             encoder.releaseOutputBuffer(status, false)
                             if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) break
@@ -299,8 +334,9 @@ object CaptionExporter {
             for (frameIdx in 0 until totalFrames) {
                 currentCoroutineContext().ensureActive()
                 val timeMs = (frameIdx * 1000L) / EXPORT_FPS
+                val ptsUs = (frameIdx * 1_000_000L) / EXPORT_FPS
 
-                // Sample video frame every 2 ticks (~15fps background decode, 30fps smooth caption motion)
+                // Sample video frame every 2 ticks (~15fps background decode, crisp 30fps caption animations)
                 if (frameIdx - lastSampleFrameIndex >= 2 || lastVideoFrame == null) {
                     lastVideoFrame?.recycle()
                     lastVideoFrame = retriever.getFrameAtTime(
@@ -310,57 +346,84 @@ object CaptionExporter {
                     lastSampleFrameIndex = frameIdx
                 }
 
-                val canvas = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                    inputSurface.lockHardwareCanvas()
-                } else {
-                    inputSurface.lockCanvas(null)
+                frameCanvas.drawColor(Color.BLACK)
+                lastVideoFrame?.let { bmp ->
+                    val srcRect = Rect(0, 0, bmp.width, bmp.height)
+                    val dstRect = computeCenterFit(bmp.width, bmp.height, EXPORT_W, EXPORT_H)
+                    frameCanvas.drawBitmap(bmp, srcRect, dstRect, bgPaint)
                 }
-                try {
-                    canvas.drawColor(Color.BLACK)
-                    lastVideoFrame?.let { bmp ->
-                        val srcRect = Rect(0, 0, bmp.width, bmp.height)
-                        val dstRect = computeCenterCropOrFit(bmp.width, bmp.height, EXPORT_W, EXPORT_H)
-                        canvas.drawBitmap(bmp, srcRect, dstRect, bgPaint)
+                CaptionCanvasRenderer.drawCaptionOverlay(
+                    context,
+                    frameCanvas,
+                    EXPORT_W,
+                    EXPORT_H,
+                    project,
+                    timeMs
+                )
+
+                var inIdx = encoder.dequeueInputBuffer(20_000L)
+                while (inIdx < 0) {
+                    drainEncoder(false)
+                    inIdx = encoder.dequeueInputBuffer(20_000L)
+                }
+
+                val inputImage = encoder.getInputImage(inIdx)
+                if (inputImage != null) {
+                    frameBitmap.getPixels(argbPixels, 0, EXPORT_W, 0, 0, EXPORT_W, EXPORT_H)
+                    fillYuv420ImageFromArgb(inputImage, argbPixels, EXPORT_W, EXPORT_H)
+                    encoder.queueInputBuffer(inIdx, 0, EXPORT_W * EXPORT_H * 3 / 2, ptsUs, 0)
+                } else {
+                    val inBuf = encoder.getInputBuffer(inIdx)
+                    if (inBuf != null) {
+                        inBuf.clear()
+                        frameBitmap.getPixels(argbPixels, 0, EXPORT_W, 0, 0, EXPORT_W, EXPORT_H)
+                        val yuvBytes = encodeNv12Bytes(argbPixels, EXPORT_W, EXPORT_H)
+                        val len = minOf(yuvBytes.size, inBuf.remaining())
+                        inBuf.put(yuvBytes, 0, len)
+                        encoder.queueInputBuffer(inIdx, 0, len, ptsUs, 0)
+                    } else {
+                        encoder.queueInputBuffer(inIdx, 0, 0, ptsUs, 0)
                     }
-                    CaptionCanvasRenderer.drawCaptionOverlay(
-                        context,
-                        canvas,
-                        EXPORT_W,
-                        EXPORT_H,
-                        project,
-                        timeMs
-                    )
-                } finally {
-                    inputSurface.unlockCanvasAndPost(canvas)
                 }
 
                 drainEncoder(false)
 
                 if (frameIdx % 4 == 0 || frameIdx == totalFrames - 1) {
                     val p = ((frameIdx + 1).toFloat() / totalFrames) * 0.92f
-                    onProgress(p, "Encoding frame ${frameIdx + 1}/$totalFrames (1080×1920)…")
+                    onProgress(p, "Encoding frame ${frameIdx + 1}/$totalFrames (1080×1920 • 30fps)…")
                 }
             }
 
             lastVideoFrame?.recycle()
+
+            // Signal end of stream cleanly
+            var eosIdx = encoder.dequeueInputBuffer(20_000L)
+            while (eosIdx < 0) {
+                drainEncoder(false)
+                eosIdx = encoder.dequeueInputBuffer(20_000L)
+            }
+            val endPtsUs = (totalFrames * 1_000_000L) / EXPORT_FPS
+            encoder.queueInputBuffer(eosIdx, 0, 0, endPtsUs, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
             drainEncoder(true)
 
-            // Copy original audio track into muxed MP4
+            // Mux original AAC audio with strict monotonic PTS
             if (muxerStarted && audioTrackIn >= 0 && audioTrackOut >= 0) {
                 onProgress(0.95f, "Muxing original audio…")
                 val buf = ByteBuffer.allocate(512 * 1024)
                 val info = MediaCodec.BufferInfo()
+                var lastAudioPtsUs = -1L
                 while (true) {
                     val size = audioExtractor.readSampleData(buf, 0)
                     if (size < 0) break
+                    val rawPts = audioExtractor.sampleTime.coerceAtLeast(0L)
+                    val safePts = if (rawPts <= lastAudioPtsUs) lastAudioPtsUs + 1L else rawPts
+                    lastAudioPtsUs = safePts
                     info.offset = 0
                     info.size = size
-                    info.presentationTimeUs = audioExtractor.sampleTime.coerceAtLeast(0L)
+                    info.presentationTimeUs = safePts
                     info.flags = if ((audioExtractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC) != 0) {
                         MediaCodec.BUFFER_FLAG_KEY_FRAME
-                    } else {
-                        0
-                    }
+                    } else 0
                     muxer.writeSampleData(audioTrackOut, buf, info)
                     audioExtractor.advance()
                 }
@@ -368,12 +431,10 @@ object CaptionExporter {
 
             onProgress(1f, "Export complete")
         } finally {
+            frameBitmap.recycle()
             runCatching { encoder.stop() }
             runCatching { encoder.release() }
-            runCatching { inputSurface.release() }
-            if (muxerStarted) {
-                runCatching { muxer.stop() }
-            }
+            if (muxerStarted) runCatching { muxer.stop() }
             runCatching { muxer.release() }
             runCatching { audioExtractor.release() }
             runCatching { retriever.release() }
@@ -382,7 +443,70 @@ object CaptionExporter {
         return outFile
     }
 
-    private fun computeCenterCropOrFit(srcW: Int, srcH: Int, dstW: Int, dstH: Int): RectF {
+    private fun fillYuv420ImageFromArgb(image: Image, argb: IntArray, width: Int, height: Int) {
+        val yPlane = image.planes[0]
+        val uPlane = image.planes[1]
+        val vPlane = image.planes[2]
+
+        val yBuf = yPlane.buffer
+        val uBuf = uPlane.buffer
+        val vBuf = vPlane.buffer
+
+        val yRowStride = yPlane.rowStride
+        val yPixelStride = yPlane.pixelStride
+        val uRowStride = uPlane.rowStride
+        val uPixelStride = uPlane.pixelStride
+        val vRowStride = vPlane.rowStride
+        val vPixelStride = vPlane.pixelStride
+
+        var i = 0
+        for (y in 0 until height) {
+            val yRowOffset = y * yRowStride
+            val uvRow = y shr 1
+            val uRowOffset = uvRow * uRowStride
+            val vRowOffset = uvRow * vRowStride
+            for (x in 0 until width) {
+                val c = argb[i++]
+                val r = (c shr 16) and 0xFF
+                val g = (c shr 8) and 0xFF
+                val b = c and 0xFF
+
+                val luma = (((66 * r + 129 * g + 25 * b + 128) shr 8) + 16).coerceIn(0, 255)
+                yBuf.put(yRowOffset + x * yPixelStride, luma.toByte())
+
+                if ((y and 1) == 0 && (x and 1) == 0) {
+                    val uvCol = x shr 1
+                    val uVal = (((-38 * r - 74 * g + 112 * b + 128) shr 8) + 128).coerceIn(0, 255)
+                    val vVal = (((112 * r - 94 * g - 18 * b + 128) shr 8) + 128).coerceIn(0, 255)
+                    uBuf.put(uRowOffset + uvCol * uPixelStride, uVal.toByte())
+                    vBuf.put(vRowOffset + uvCol * vPixelStride, vVal.toByte())
+                }
+            }
+        }
+    }
+
+    private fun encodeNv12Bytes(argb: IntArray, width: Int, height: Int): ByteArray {
+        val frameSize = width * height
+        val yuv = ByteArray(frameSize * 3 / 2)
+        var yIndex = 0
+        var uvIndex = frameSize
+        for (y in 0 until height) {
+            for (x in 0 until width) {
+                val c = argb[y * width + x]
+                val r = (c shr 16) and 0xFF
+                val g = (c shr 8) and 0xFF
+                val b = c and 0xFF
+                yuv[yIndex++] = ((((66 * r + 129 * g + 25 * b + 128) shr 8) + 16).coerceIn(0, 255)).toByte()
+                if ((y and 1) == 0 && (x and 1) == 0) {
+                    yuv[uvIndex++] = ((((-38 * r - 74 * g + 112 * b + 128) shr 8) + 128).coerceIn(0, 255)).toByte()
+                    yuv[uvIndex++] = ((((112 * r - 94 * g - 18 * b + 128) shr 8) + 128).coerceIn(0, 255)).toByte()
+                }
+            }
+        }
+        return yuv
+    }
+
+    private fun computeCenterFit(srcW: Int, srcH: Int, dstW: Int, dstH: Int): RectF {
         val srcAspect = srcW.toFloat() / srcH.coerceAtLeast(1)
         val dstAspect = dstW.toFloat() / dstH.coerceAtLeast(1)
         return if (srcAspect > dstAspect) {

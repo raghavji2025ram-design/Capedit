@@ -117,6 +117,19 @@ fun ColorPickerSheet(
     }
     val currentHex = remember(currentColor) { currentColor.toHexString(includeAlpha = true) }
 
+    fun updateHsv(h: Float, s: Float, v: Float) {
+        hue = h.coerceIn(0f, 360f)
+        saturation = s.coerceIn(0f, 1f)
+        value = v.coerceIn(0f, 1f)
+        val newHex = Color(AndroidColor.HSVToColor(floatArrayOf(hue, saturation, value)))
+            .toHexString(includeAlpha = true)
+        hexInput = newHex.removePrefix("#").takeLast(6)
+        if (isGradient) {
+            if (editingGradientStop == 0) gradStartHex = newHex
+            else gradEndHex = newHex
+        }
+    }
+
     fun syncFromHex(hex: String) {
         val cInt = parseHexColorInt(hex, AndroidColor.WHITE)
         val hsv = FloatArray(3)
@@ -124,14 +137,11 @@ fun ColorPickerSheet(
         hue = hsv[0]
         saturation = hsv[1]
         value = hsv[2]
-        hexInput = hex.removePrefix("#").takeLast(6).uppercase()
-    }
-
-    LaunchedEffect(currentHex, isGradient, editingGradientStop) {
-        hexInput = currentHex.removePrefix("#").takeLast(6)
+        val normalized = Color(cInt).toHexString(includeAlpha = true)
+        hexInput = normalized.removePrefix("#").takeLast(6).uppercase()
         if (isGradient) {
-            if (editingGradientStop == 0) gradStartHex = currentHex
-            else gradEndHex = currentHex
+            if (editingGradientStop == 0) gradStartHex = normalized
+            else gradEndHex = normalized
         }
     }
 
@@ -274,17 +284,23 @@ fun ColorPickerSheet(
                     .fillMaxWidth()
                     .height(170.dp)
                     .clip(RoundedCornerShape(14.dp))
-                    .pointerInput(hue) {
+                    .pointerInput(hue, isGradient, editingGradientStop) {
                         detectTapGestures { offset ->
-                            saturation = (offset.x / size.width).coerceIn(0f, 1f)
-                            value = (1f - offset.y / size.height).coerceIn(0f, 1f)
+                            updateHsv(
+                                hue,
+                                (offset.x / size.width).coerceIn(0f, 1f),
+                                (1f - offset.y / size.height).coerceIn(0f, 1f)
+                            )
                         }
                     }
-                    .pointerInput(hue) {
+                    .pointerInput(hue, isGradient, editingGradientStop) {
                         detectDragGestures { change, _ ->
                             change.consume()
-                            saturation = (change.position.x / size.width).coerceIn(0f, 1f)
-                            value = (1f - change.position.y / size.height).coerceIn(0f, 1f)
+                            updateHsv(
+                                hue,
+                                (change.position.x / size.width).coerceIn(0f, 1f),
+                                (1f - change.position.y / size.height).coerceIn(0f, 1f)
+                            )
                         }
                     }
             ) {
@@ -325,15 +341,23 @@ fun ColorPickerSheet(
                     .fillMaxWidth()
                     .height(28.dp)
                     .clip(RoundedCornerShape(50))
-                    .pointerInput(Unit) {
+                    .pointerInput(saturation, value, isGradient, editingGradientStop) {
                         detectTapGestures { offset ->
-                            hue = ((offset.x / size.width) * 360f).coerceIn(0f, 360f)
+                            updateHsv(
+                                ((offset.x / size.width) * 360f).coerceIn(0f, 360f),
+                                saturation,
+                                value
+                            )
                         }
                     }
-                    .pointerInput(Unit) {
+                    .pointerInput(saturation, value, isGradient, editingGradientStop) {
                         detectDragGestures { change, _ ->
                             change.consume()
-                            hue = ((change.position.x / size.width) * 360f).coerceIn(0f, 360f)
+                            updateHsv(
+                                ((change.position.x / size.width) * 360f).coerceIn(0f, 360f),
+                                saturation,
+                                value
+                            )
                         }
                     }
             ) {
@@ -375,6 +399,11 @@ fun ColorPickerSheet(
                                 hue = hsv[0]
                                 saturation = hsv[1]
                                 value = hsv[2]
+                                if (isGradient) {
+                                    val fullHex = "#FF$clean"
+                                    if (editingGradientStop == 0) gradStartHex = fullHex
+                                    else gradEndHex = fullHex
+                                }
                             }
                         }
                     },

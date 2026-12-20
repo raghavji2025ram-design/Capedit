@@ -11,6 +11,19 @@ enum class CaptionLanguage(val displayName: String, val subtitle: String, val co
     ENGLISH("English", "Standard English", "en")
 }
 
+enum class CaptionPacing(val displayName: String, val subtitle: String, val minWords: Int, val maxWords: Int) {
+    PUNCHY("Punchy", "3–5 words • Reels pace", 3, 5),
+    BALANCED("Balanced", "6–9 words • Edits style", 6, 9),
+    FULL("Classic", "8–12 words • Full line", 8, 12)
+}
+
+data class TranscriptionOptions(
+    val language: CaptionLanguage = CaptionLanguage.HINGLISH,
+    val pacing: CaptionPacing = CaptionPacing.BALANCED,
+    val autoHighlight: Boolean = true,
+    val contextHint: String = ""
+)
+
 enum class CaptionAnimation(val displayName: String) {
     NONE("None"),
     POP_IN("Pop-in"),

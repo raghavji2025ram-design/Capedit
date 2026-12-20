@@ -34,12 +34,28 @@ fun VideoPlayerSurface(
     val currentIsPlaying by rememberUpdatedState(isPlaying)
 
     var mediaPlayer by remember(videoPath) { mutableStateOf<MediaPlayer?>(null) }
+    var playerSurface by remember(videoPath) { mutableStateOf<Surface?>(null) }
     var isPrepared by remember(videoPath) { mutableStateOf(false) }
+    var isDisposed by remember(videoPath) { mutableStateOf(false) }
+
+    fun releasePlayerSafely() {
+        isDisposed = true
+        isPrepared = false
+        runCatching {
+            mediaPlayer?.setOnPreparedListener(null)
+            mediaPlayer?.setOnCompletionListener(null)
+            mediaPlayer?.stop()
+        }
+        runCatching { mediaPlayer?.release() }
+        runCatching { playerSurface?.release() }
+        mediaPlayer = null
+        playerSurface = null
+    }
 
     // Apply play/pause state
     LaunchedEffect(isPlaying, isPrepared) {
         val player = mediaPlayer ?: return@LaunchedEffect
-        if (!isPrepared) return@LaunchedEffect
+        if (!isPrepared || isDisposed) return@LaunchedEffect
         runCatching {
             if (isPlaying && !player.isPlaying) {
                 player.start()
@@ -49,11 +65,11 @@ fun VideoPlayerSurface(
         }
     }
 
-    // Apply seek requests
+    // Apply seek requests cleanly
     LaunchedEffect(seekRequestMs, isPrepared) {
         val target = seekRequestMs ?: return@LaunchedEffect
         val player = mediaPlayer ?: return@LaunchedEffect
-        if (!isPrepared) return@LaunchedEffect
+        if (!isPrepared || isDisposed) return@LaunchedEffect
         runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 player.seekTo(target, MediaPlayer.SEEK_CLOSEST)
@@ -64,27 +80,23 @@ fun VideoPlayerSurface(
         onSeekConsumed()
     }
 
-    // High-frequency position ticker while playing for smooth word-level sync
+    // Smooth ~30fps position ticker while playing for word-level highlighting
     LaunchedEffect(isPlaying, isPrepared) {
-        while (isPlaying && isPrepared) {
+        while (isPlaying && isPrepared && !isDisposed) {
             val player = mediaPlayer ?: break
             runCatching {
                 if (player.isPlaying) {
                     currentOnPos(player.currentPosition.toLong())
                 }
             }
-            delay(33L) // ~30fps sync
+            delay(33L)
         }
     }
 
     DisposableEffect(videoPath) {
+        isDisposed = false
         onDispose {
-            runCatching {
-                mediaPlayer?.stop()
-                mediaPlayer?.release()
-            }
-            mediaPlayer = null
-            isPrepared = false
+            releasePlayerSafely()
         }
     }
 
@@ -100,23 +112,25 @@ fun VideoPlayerSurface(
                         height: Int
                     ) {
                         val file = File(videoPath)
-                        if (!file.exists()) return
+                        if (!file.exists() || isDisposed) return
                         runCatching {
+                            val surface = Surface(surfaceTexture)
+                            playerSurface = surface
                             val mp = MediaPlayer().apply {
-                                setSurface(Surface(surfaceTexture))
+                                setSurface(surface)
                                 setDataSource(videoPath)
                                 isLooping = false
                                 setOnPreparedListener { prepared ->
+                                    if (isDisposed) return@setOnPreparedListener
                                     isPrepared = true
                                     updateTextureScale(tv, prepared.videoWidth, prepared.videoHeight)
-                                    // Show first frame cleanly
                                     runCatching { prepared.seekTo(1) }
                                     if (currentIsPlaying) {
                                         runCatching { prepared.start() }
                                     }
                                 }
                                 setOnCompletionListener {
-                                    currentOnComplete()
+                                    if (!isDisposed) currentOnComplete()
                                 }
                                 prepareAsync()
                             }
@@ -130,18 +144,13 @@ fun VideoPlayerSurface(
                         height: Int
                     ) {
                         val mp = mediaPlayer ?: return
-                        if (isPrepared) {
+                        if (isPrepared && !isDisposed) {
                             updateTextureScale(tv, mp.videoWidth, mp.videoHeight)
                         }
                     }
 
                     override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
-                        runCatching {
-                            mediaPlayer?.stop()
-                            mediaPlayer?.release()
-                        }
-                        mediaPlayer = null
-                        isPrepared = false
+                        releasePlayerSafely()
                         return true
                     }
 

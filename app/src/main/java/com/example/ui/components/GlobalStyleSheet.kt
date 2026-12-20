@@ -215,6 +215,57 @@ fun GlobalStyleSheet(
                 )
             }
 
+            // Global Bold / Italic / Underline / Shadow / Glow toggles
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                listOf(
+                    Triple("Bold", g.bold) { s: Style -> s.copy(bold = !s.bold) },
+                    Triple("Italic", g.italic) { s: Style -> s.copy(italic = !s.italic) },
+                    Triple("Under", g.underline) { s: Style -> s.copy(underline = !s.underline) },
+                    Triple("Shadow", g.shadow) { s: Style -> s.copy(shadow = !s.shadow) },
+                    Triple("Glow", g.glow) { s: Style -> s.copy(glow = !s.glow) }
+                ).forEach { (label, active, fn) ->
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (active) CapTextPrimary else CapChip)
+                            .clickable { onUpdateGlobalStyle(fn) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            label,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (active) CapBackground else CapTextPrimary
+                        )
+                    }
+                }
+            }
+
+            // Default Outline Width
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "Outline ${String.format("%.1f", g.outlineWidth)}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = CapTextSecondary,
+                    modifier = Modifier.width(76.dp)
+                )
+                Slider(
+                    value = g.outlineWidth,
+                    onValueChange = { w -> onUpdateGlobalStyle { it.copy(outlineWidth = w) } },
+                    valueRange = 0f..8f,
+                    modifier = Modifier.weight(1f),
+                    colors = SliderDefaults.colors(
+                        thumbColor = CapTextPrimary,
+                        activeTrackColor = CapSelectionYellow
+                    )
+                )
+            }
+
             // Default Colors
             Row(
                 modifier = Modifier.fillMaxWidth(),

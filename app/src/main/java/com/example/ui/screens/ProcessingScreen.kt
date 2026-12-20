@@ -61,12 +61,15 @@ fun ProcessingScreen(
     BackHandler { onCancel() }
 
     val steps = buildList {
-        add(TranscriptionStage.EXTRACTING_AUDIO to "Extract audio track")
+        add(TranscriptionStage.EXTRACTING_AUDIO to "Extract & optimize audio")
         add(TranscriptionStage.TRANSCRIBING to "Transcribe with word timestamps")
-        if (state.language == CaptionLanguage.HINGLISH) {
-            add(TranscriptionStage.TRANSLITERATING to "Transliterate Hindi → Roman")
+        if (state.options.language == CaptionLanguage.HINGLISH) {
+            add(TranscriptionStage.TRANSLITERATING to "Transliterate Hindi → Hinglish")
         }
-        add(TranscriptionStage.SEGMENTING to "Build caption segments")
+        if (state.options.autoHighlight) {
+            add(TranscriptionStage.ENHANCING to "Highlight key emphasis words")
+        }
+        add(TranscriptionStage.SEGMENTING to "Build ${state.options.pacing.displayName.lowercase()} segments")
     }
 
     val currentOrdinal = steps.indexOfFirst { it.first == state.stage }.let {
@@ -165,7 +168,7 @@ fun ProcessingScreen(
                         textAlign = TextAlign.Center
                     )
                     Text(
-                        text = "${state.language.displayName} • ${state.projectTitle}",
+                        text = "${state.options.language.displayName} • ${state.options.pacing.displayName} • ${state.projectTitle}",
                         style = MaterialTheme.typography.labelMedium,
                         color = CapTextSecondary
                     )

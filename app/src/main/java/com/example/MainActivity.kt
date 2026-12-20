@@ -126,11 +126,8 @@ class MainActivity : ComponentActivity() {
                             null
                         )?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
                             ?: "CustomFont.ttf"
-                        if (name.lowercase().endsWith(".ttf") || name.lowercase().endsWith(".otf")) {
-                            viewModel.importCustomFont(uri, name)
-                        } else {
-                            viewModel.showToast("Please select a .ttf or .otf font file.")
-                        }
+                        // Let FontManager validate typeface bytes directly (handles cloud SAF URIs without extensions)
+                        viewModel.importCustomFont(uri, name)
                     }
                 }
 
@@ -154,7 +151,7 @@ class MainActivity : ComponentActivity() {
                             },
                             onOpenProject = viewModel::openProject,
                             onDeleteProject = viewModel::deleteProject,
-                            onSelectPendingLanguage = viewModel::selectPendingLanguage,
+                            onUpdatePendingOptions = viewModel::updatePendingOptions,
                             onStartAutoCaptions = viewModel::startAutoCaptionsForPendingImport,
                             onSkipCaptions = viewModel::createProjectWithoutCaptions,
                             onDismissPendingImport = viewModel::dismissPendingImport
@@ -213,6 +210,7 @@ class MainActivity : ComponentActivity() {
                                 onClearHighlightSelected = viewModel::clearHighlightForSelectedWords,
                                 onUpdateGlobalStyle = viewModel::updateGlobalStyle,
                                 onSelectPositionPreset = viewModel::updatePositionPreset,
+                                onBeginBoxDrag = viewModel::beginBoxDrag,
                                 onUpdateBoxOffset = viewModel::updateBoxOffset,
                                 onApplyAnimationAll = viewModel::applyAnimationToAllSegments,
                                 onReTranscribe = viewModel::reTranscribeCurrentProject,

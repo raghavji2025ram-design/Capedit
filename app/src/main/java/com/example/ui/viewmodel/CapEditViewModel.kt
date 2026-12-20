@@ -12,6 +12,7 @@ import com.example.data.local.CapEditDatabase
 import com.example.data.local.CapEditRepository
 import com.example.data.model.CaptionAnimation
 import com.example.data.model.CaptionLanguage
+import com.example.data.model.CaptionPacing
 import com.example.data.model.CaptionPosition
 import com.example.data.model.CustomFont
 import com.example.data.model.CustomSwatch
@@ -21,14 +22,17 @@ import com.example.data.model.ExportFormat
 import com.example.data.model.Project
 import com.example.data.model.Segment
 import com.example.data.model.Style
+import com.example.data.model.TranscriptionOptions
 import com.example.data.model.Word
 import com.example.data.model.mergeStyleIntoWord
+import com.example.media.AudioChunk
 import com.example.media.AudioExtractor
 import com.example.media.CaptionExporter
 import com.example.media.ExportResult
 import com.example.media.FontManager
 import com.example.media.VideoMetadata
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -39,6 +43,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 import java.util.UUID
 
 private const val TAG = "CapEditViewModel"
@@ -52,7 +58,7 @@ sealed interface AppScreen {
 
 data class PendingImport(
     val metadata: VideoMetadata,
-    val selectedLanguage: CaptionLanguage = CaptionLanguage.HINGLISH
+    val options: TranscriptionOptions = TranscriptionOptions()
 )
 
 data class TranscriptionUiState(
@@ -60,7 +66,7 @@ data class TranscriptionUiState(
     val message: String = "",
     val error: String? = null,
     val projectTitle: String = "",
-    val language: CaptionLanguage = CaptionLanguage.HINGLISH
+    val options: TranscriptionOptions = TranscriptionOptions()
 )
 
 data class ExportUiState(
@@ -177,8 +183,10 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
         _pendingImport.value = null
     }
 
-    fun selectPendingLanguage(language: CaptionLanguage) {
-        _pendingImport.update { it?.copy(selectedLanguage = language) }
+    fun updatePendingOptions(transform: (TranscriptionOptions) -> TranscriptionOptions) {
+        _pendingImport.update { current ->
+            current?.copy(options = transform(current.options))
+        }
     }
 
     fun startAutoCaptionsForPendingImport() {
@@ -186,7 +194,7 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
         _pendingImport.value = null
         activeVideoMetaForRetry = pending.metadata
         activeExistingProjectForRetranscribe = null
-        launchTranscription(pending.metadata, pending.selectedLanguage, existingProject = null)
+        launchTranscription(pending.metadata, pending.options, existingProject = null)
     }
 
     fun createProjectWithoutCaptions() {
@@ -196,7 +204,7 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
             title = pending.metadata.title,
             videoPath = pending.metadata.localFile.absolutePath,
             durationMs = pending.metadata.durationMs,
-            language = pending.selectedLanguage,
+            language = pending.options.language,
             segments = emptyList()
         )
         viewModelScope.launch {
@@ -205,23 +213,23 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun reTranscribeCurrentProject(language: CaptionLanguage) {
+    fun reTranscribeCurrentProject(options: TranscriptionOptions) {
         val project = _currentProject.value ?: return
         activeExistingProjectForRetranscribe = project
         val meta = VideoMetadata(
-            localFile = java.io.File(project.videoPath),
+            localFile = File(project.videoPath),
             title = project.title,
             durationMs = project.durationMs,
             width = 1080,
             height = 1920
         )
         activeVideoMetaForRetry = meta
-        launchTranscription(meta, language, existingProject = project)
+        launchTranscription(meta, options, existingProject = project)
     }
 
     private fun launchTranscription(
         metadata: VideoMetadata,
-        language: CaptionLanguage,
+        options: TranscriptionOptions,
         existingProject: Project?
     ) {
         transcriptionJob?.cancel()
@@ -229,24 +237,26 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
         _screen.value = AppScreen.Processing
         _transcriptionState.value = TranscriptionUiState(
             stage = TranscriptionStage.EXTRACTING_AUDIO,
-            message = "Extracting audio track…",
+            message = "Extracting & optimizing audio…",
             error = null,
             projectTitle = metadata.title,
-            language = language
+            options = options
         )
 
         transcriptionJob = viewModelScope.launch {
-            var tempAudioFile: java.io.File? = null
+            var tempChunks: List<AudioChunk> = emptyList()
             try {
-                val extractRes = AudioExtractor.extractAudioTrack(context, metadata.localFile.absolutePath)
-                val (audioFile, mimeType) = extractRes.getOrThrow()
-                tempAudioFile = audioFile
+                val extractRes = AudioExtractor.extractAudioChunks(
+                    context = context,
+                    videoPath = metadata.localFile.absolutePath,
+                    durationMs = metadata.durationMs
+                )
+                tempChunks = extractRes.getOrThrow()
 
-                val segments = transcriptionService.transcribeAudio(
-                    audioFile = audioFile,
-                    mimeType = mimeType,
-                    durationMs = metadata.durationMs,
-                    language = language,
+                val segments = transcriptionService.transcribeAudioChunks(
+                    chunks = tempChunks,
+                    totalDurationMs = metadata.durationMs,
+                    options = options,
                     onStageChanged = { stage, msg ->
                         _transcriptionState.update {
                             it.copy(stage = stage, message = msg, error = null)
@@ -255,14 +265,14 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
                 )
 
                 val project = (existingProject?.copy(
-                    language = language,
+                    language = options.language,
                     segments = segments,
                     updatedAt = System.currentTimeMillis()
                 ) ?: Project(
                     title = metadata.title,
                     videoPath = metadata.localFile.absolutePath,
                     durationMs = metadata.durationMs,
-                    language = language,
+                    language = options.language,
                     segments = segments
                 ))
 
@@ -282,15 +292,15 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
                     )
                 }
             } finally {
-                runCatching { tempAudioFile?.delete() }
+                tempChunks.forEach { chunk -> runCatching { chunk.file.delete() } }
             }
         }
     }
 
     fun retryTranscription() {
         val meta = activeVideoMetaForRetry ?: return
-        val lang = _transcriptionState.value.language
-        launchTranscription(meta, lang, activeExistingProjectForRetranscribe)
+        val opts = _transcriptionState.value.options
+        launchTranscription(meta, opts, activeExistingProjectForRetranscribe)
     }
 
     fun cancelTranscription() {
@@ -319,7 +329,7 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
             title = meta.title,
             videoPath = meta.localFile.absolutePath,
             durationMs = meta.durationMs,
-            language = _transcriptionState.value.language,
+            language = _transcriptionState.value.options.language,
             segments = emptyList()
         )
         viewModelScope.launch {
@@ -351,6 +361,9 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
 
     fun deleteProject(project: Project) {
         viewModelScope.launch {
+            if (_currentProject.value?.id == project.id) {
+                _currentProject.value = null
+            }
             repository.deleteProject(project)
             _toastMessage.value = "Project deleted"
         }
@@ -360,9 +373,6 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
 
     fun setEditorMode(mode: EditorMode) {
         _editorMode.value = mode
-        if (mode == EditorMode.EDIT && _selectedWordIds.value.size > 1) {
-            // Keep selection intact for batch delete/merge
-        }
     }
 
     fun togglePlayPause() {
@@ -399,14 +409,7 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
 
     fun onWordTapped(word: Word) {
         seekTo(word.start)
-        when (_editorMode.value) {
-            EditorMode.EDIT -> {
-                _selectedWordIds.value = setOf(word.id)
-            }
-            EditorMode.HIGHLIGHT -> {
-                _selectedWordIds.value = setOf(word.id)
-            }
-        }
+        _selectedWordIds.value = setOf(word.id)
     }
 
     fun toggleWordSelection(word: Word) {
@@ -431,7 +434,7 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
 
     // ---- Undo / Redo & Autosave ----
 
-    private fun pushSnapshotAndApply(transform: (Project) -> Project) {
+    private fun pushSnapshotOnly() {
         val current = _currentProject.value ?: return
         undoStack.addLast(
             EditorSnapshot(
@@ -445,7 +448,11 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
         while (undoStack.size > MAX_UNDO_STEPS) undoStack.removeFirst()
         redoStack.clear()
         updateUndoRedoFlags()
+    }
 
+    private fun pushSnapshotAndApply(transform: (Project) -> Project) {
+        val current = _currentProject.value ?: return
+        pushSnapshotOnly()
         val updated = transform(current).copy(updatedAt = System.currentTimeMillis())
         _currentProject.value = updated
         scheduleAutosave(updated)
@@ -639,8 +646,9 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
         val clean = text.trim()
         if (clean.isEmpty()) return
         val start = _playbackMs.value
-        val end = (start + 900L).coerceAtMost(_currentProject.value?.durationMs ?: (start + 900L))
-        val newWord = Word(text = clean, start = start, end = end.coerceAtLeast(start + 200L))
+        val maxDur = _currentProject.value?.durationMs ?: (start + 900L)
+        val end = (start + 900L).coerceAtMost(maxDur).coerceAtLeast(start + 200L)
+        val newWord = Word(text = clean, start = start, end = end)
         pushSnapshotAndApply { project ->
             val seg = Segment(start = newWord.start, end = newWord.end, words = listOf(newWord))
             project.copy(segments = (project.segments + seg).sortedBy { it.start })
@@ -697,6 +705,10 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun beginBoxDrag() {
+        pushSnapshotOnly()
+    }
+
     fun updateBoxOffset(offsetX: Float, offsetY: Float) {
         val current = _currentProject.value ?: return
         val updated = current.copy(
@@ -707,18 +719,6 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
         )
         _currentProject.value = updated
         scheduleAutosave(updated)
-    }
-
-    fun updateSegmentAnimation(segmentId: String, animation: CaptionAnimation, durationMs: Long) {
-        pushSnapshotAndApply { project ->
-            project.copy(
-                segments = project.segments.map { seg ->
-                    if (seg.id == segmentId) {
-                        seg.copy(animation = animation, animationDurationMs = durationMs)
-                    } else seg
-                }
-            )
-        }
     }
 
     fun applyAnimationToAllSegments(animation: CaptionAnimation, durationMs: Long) {
@@ -771,10 +771,14 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
         val project = _currentProject.value ?: return
         val pos = _playbackMs.value
         viewModelScope.launch {
-            val frame = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val frame = withContext(Dispatchers.IO) {
                 AudioExtractor.loadVideoFrame(project.videoPath, pos)
             }
-            _eyedropperFrame.value = frame
+            if (frame == null) {
+                _toastMessage.value = "Could not capture video frame at this position."
+            } else {
+                _eyedropperFrame.value = frame
+            }
         }
     }
 

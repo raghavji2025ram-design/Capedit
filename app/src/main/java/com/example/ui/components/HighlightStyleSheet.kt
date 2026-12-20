@@ -168,29 +168,31 @@ fun HighlightStylePanel(
                 }
             }
 
-            // Display text override
-            OutlinedTextField(
-                value = overrideText,
-                onValueChange = {
-                    overrideText = it
-                    onDisplayTextChange(it.takeIf { s -> s.isNotBlank() })
-                },
-                label = { Text("Display text override (optional)", fontSize = 12.sp) },
-                placeholder = { Text(representative.text, color = CapTextSecondary) },
-                singleLine = true,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("display_text_override_input"),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = CapSelectionYellow,
-                    unfocusedBorderColor = CapDivider,
-                    focusedContainerColor = CapChip,
-                    unfocusedContainerColor = CapChip,
-                    focusedTextColor = CapTextPrimary,
-                    unfocusedTextColor = CapTextPrimary
-                ),
-                shape = RoundedCornerShape(12.dp)
-            )
+            // Display text override (single selected word only to avoid overwriting ranges)
+            if (selectedWords.size == 1) {
+                OutlinedTextField(
+                    value = overrideText,
+                    onValueChange = {
+                        overrideText = it
+                        onDisplayTextChange(it.takeIf { s -> s.isNotBlank() })
+                    },
+                    label = { Text("Display text override (optional)", fontSize = 12.sp) },
+                    placeholder = { Text(representative.text, color = CapTextSecondary) },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("display_text_override_input"),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = CapSelectionYellow,
+                        unfocusedBorderColor = CapDivider,
+                        focusedContainerColor = CapChip,
+                        unfocusedContainerColor = CapChip,
+                        focusedTextColor = CapTextPrimary,
+                        unfocusedTextColor = CapTextPrimary
+                    ),
+                    shape = RoundedCornerShape(12.dp)
+                )
+            }
 
             // Font picker (each font previewed in its own typeface!)
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -380,7 +382,7 @@ fun HighlightStylePanel(
                         val active = (activeStyle.animation ?: CaptionAnimation.NONE) == anim
                         Box(
                             modifier = Modifier
-                                .height(42.dp)
+                                .height(48.dp)
                                 .clip(RoundedCornerShape(50))
                                 .background(if (active) CapTextPrimary else CapChip)
                                 .clickable {
@@ -414,7 +416,7 @@ private fun StyleToggleChip(
 ) {
     Row(
         modifier = Modifier
-            .height(44.dp)
+            .height(48.dp)
             .clip(RoundedCornerShape(12.dp))
             .background(if (active) CapTextPrimary else CapChip)
             .clickable(onClick = onClick)

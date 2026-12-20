@@ -23,8 +23,10 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.ClosedCaption
@@ -33,6 +35,7 @@ import androidx.compose.material.icons.outlined.VideoCall
 import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -41,6 +44,10 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -58,16 +65,20 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.CaptionLanguage
+import com.example.data.model.CaptionPacing
 import com.example.data.model.Project
+import com.example.data.model.TranscriptionOptions
 import com.example.data.model.formatTimestampMmSs
 import com.example.media.AudioExtractor
 import com.example.ui.theme.CapActiveSegment
 import com.example.ui.theme.CapBackground
 import com.example.ui.theme.CapChip
+import com.example.ui.theme.CapDanger
 import com.example.ui.theme.CapDivider
 import com.example.ui.theme.CapSelectionYellow
 import com.example.ui.theme.CapSheet
@@ -87,11 +98,13 @@ fun HomeScreen(
     onRecordVideo: () -> Unit,
     onOpenProject: (Project) -> Unit,
     onDeleteProject: (Project) -> Unit,
-    onSelectPendingLanguage: (CaptionLanguage) -> Unit,
+    onUpdatePendingOptions: ((TranscriptionOptions) -> TranscriptionOptions) -> Unit,
     onStartAutoCaptions: () -> Unit,
     onSkipCaptions: () -> Unit,
     onDismissPendingImport: () -> Unit
 ) {
+    var projectPendingDelete by remember { mutableStateOf<Project?>(null) }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -157,7 +170,7 @@ fun HomeScreen(
 
             Spacer(Modifier.height(22.dp))
 
-            // Primary Import & Record action row
+            // Import & Record actions
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -205,7 +218,6 @@ fun HomeScreen(
 
             Spacer(Modifier.height(26.dp))
 
-            // Projects section header
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -226,7 +238,6 @@ fun HomeScreen(
             Spacer(Modifier.height(12.dp))
 
             if (projects.isEmpty()) {
-                // Clean empty state
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -265,7 +276,7 @@ fun HomeScreen(
                             text = "Import a vertical video or record a clip to generate word-level Hindi, Hinglish, or English captions.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = CapTextSecondary,
-                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                            textAlign = TextAlign.Center
                         )
                     }
                 }
@@ -281,7 +292,7 @@ fun HomeScreen(
                         ProjectCard(
                             project = project,
                             onClick = { onOpenProject(project) },
-                            onDelete = { onDeleteProject(project) }
+                            onDelete = { projectPendingDelete = project }
                         )
                     }
                 }
@@ -292,10 +303,37 @@ fun HomeScreen(
     if (pendingImport != null) {
         LanguagePickerSheet(
             pendingImport = pendingImport,
-            onSelectLanguage = onSelectPendingLanguage,
+            onUpdateOptions = onUpdatePendingOptions,
             onStartAutoCaptions = onStartAutoCaptions,
             onSkipCaptions = onSkipCaptions,
             onDismiss = onDismissPendingImport
+        )
+    }
+
+    projectPendingDelete?.let { project ->
+        AlertDialog(
+            onDismissRequest = { projectPendingDelete = null },
+            containerColor = CapSheet,
+            title = { Text("Delete project?", color = CapTextPrimary) },
+            text = {
+                Text(
+                    "\"${project.title}\" and its saved captions will be removed from this device.",
+                    color = CapTextSecondary
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    onDeleteProject(project)
+                    projectPendingDelete = null
+                }) {
+                    Text("Delete", color = CapDanger, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { projectPendingDelete = null }) {
+                    Text("Cancel", color = CapTextSecondary)
+                }
+            }
         )
     }
 }
@@ -347,7 +385,6 @@ private fun ProjectCard(
                 )
             }
 
-            // Duration pill
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
@@ -364,7 +401,6 @@ private fun ProjectCard(
                 )
             }
 
-            // Delete button
             IconButton(
                 onClick = onDelete,
                 modifier = Modifier.align(Alignment.TopEnd)
@@ -411,12 +447,13 @@ private fun ProjectCard(
 @Composable
 fun LanguagePickerSheet(
     pendingImport: PendingImport,
-    onSelectLanguage: (CaptionLanguage) -> Unit,
+    onUpdateOptions: ((TranscriptionOptions) -> TranscriptionOptions) -> Unit,
     onStartAutoCaptions: () -> Unit,
     onSkipCaptions: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val opts = pendingImport.options
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -436,6 +473,7 @@ fun LanguagePickerSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -460,10 +498,10 @@ fun LanguagePickerSheet(
                 }
             }
 
-            Spacer(Modifier.height(4.dp))
-
+            // Language selector
+            Text("Language", style = MaterialTheme.typography.labelMedium, color = CapTextSecondary)
             CaptionLanguage.entries.forEach { lang ->
-                val selected = pendingImport.selectedLanguage == lang
+                val selected = opts.language == lang
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -474,24 +512,15 @@ fun LanguagePickerSheet(
                             color = if (selected) CapSelectionYellow else CapDivider,
                             shape = RoundedCornerShape(14.dp)
                         )
-                        .clickable { onSelectLanguage(lang) }
-                        .padding(horizontal = 16.dp, vertical = 14.dp)
+                        .clickable { onUpdateOptions { it.copy(language = lang) } }
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
                         .testTag("language_option_${lang.name.lowercase()}"),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column {
-                        Text(
-                            text = lang.displayName,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 15.sp,
-                            color = CapTextPrimary
-                        )
-                        Text(
-                            text = lang.subtitle,
-                            fontSize = 12.sp,
-                            color = CapTextSecondary
-                        )
+                        Text(lang.displayName, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = CapTextPrimary)
+                        Text(lang.subtitle, fontSize = 12.sp, color = CapTextSecondary)
                     }
                     if (selected) {
                         Box(
@@ -501,18 +530,95 @@ fun LanguagePickerSheet(
                                 .background(CapSelectionYellow),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(
-                                Icons.Rounded.Check,
-                                contentDescription = "Selected",
-                                tint = CapBackground,
-                                modifier = Modifier.size(16.dp)
-                            )
+                            Icon(Icons.Rounded.Check, contentDescription = "Selected", tint = CapBackground, modifier = Modifier.size(16.dp))
                         }
                     }
                 }
             }
 
-            Spacer(Modifier.height(4.dp))
+            // Segment Pacing selector
+            Text("Caption pacing", style = MaterialTheme.typography.labelMedium, color = CapTextSecondary)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                CaptionPacing.entries.forEach { pacing ->
+                    val selected = opts.pacing == pacing
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (selected) CapTextPrimary else CapChip)
+                            .clickable { onUpdateOptions { it.copy(pacing = pacing) } }
+                            .padding(vertical = 10.dp, horizontal = 6.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            pacing.displayName,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (selected) CapBackground else CapTextPrimary
+                        )
+                        Text(
+                            "${pacing.minWords}-${pacing.maxWords}w",
+                            fontSize = 10.sp,
+                            color = if (selected) CapBackground.copy(alpha = 0.72f) else CapTextTimestamp
+                        )
+                    }
+                }
+            }
+
+            // Auto-highlight key words toggle
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(CapChip)
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        "Auto-highlight key words",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = CapTextPrimary
+                    )
+                    Text(
+                        "Emphasize hooks & emotional words in yellow",
+                        fontSize = 11.sp,
+                        color = CapTextSecondary
+                    )
+                }
+                Switch(
+                    checked = opts.autoHighlight,
+                    onCheckedChange = { enabled -> onUpdateOptions { it.copy(autoHighlight = enabled) } },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = CapBackground,
+                        checkedTrackColor = CapSelectionYellow
+                    )
+                )
+            }
+
+            // Optional vocabulary / context hint
+            OutlinedTextField(
+                value = opts.contextHint,
+                onValueChange = { hint -> onUpdateOptions { it.copy(contextHint = hint) } },
+                label = { Text("Optional context hint", fontSize = 12.sp) },
+                placeholder = { Text("Song name, creator, brand terms…", color = CapTextTimestamp, fontSize = 12.sp) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = CapSelectionYellow,
+                    unfocusedBorderColor = CapDivider,
+                    focusedContainerColor = CapChip,
+                    unfocusedContainerColor = CapChip,
+                    focusedTextColor = CapTextPrimary,
+                    unfocusedTextColor = CapTextPrimary
+                ),
+                shape = RoundedCornerShape(12.dp)
+            )
 
             Button(
                 onClick = onStartAutoCaptions,

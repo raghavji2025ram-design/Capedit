@@ -45,7 +45,9 @@ object CaptionCanvasRenderer {
         if (segment.words.isEmpty()) return
 
         val scaleFactor = canvasWidth / 360f
-        val maxLineWidth = canvasWidth * 0.84f
+        val rotRad = Math.toRadians(project.globalStyle.rotationDeg.toDouble())
+        val maxLineWidth = (canvasWidth * 0.88f) * kotlin.math.abs(cos(rotRad)).toFloat() +
+            (canvasHeight * 0.90f) * kotlin.math.abs(sin(rotRad)).toFloat()
         val spaceBase = 10f * scaleFactor
 
         val segElapsed = (timeMs - segment.start).coerceAtLeast(0L)

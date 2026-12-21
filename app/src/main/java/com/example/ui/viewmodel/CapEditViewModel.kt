@@ -279,7 +279,7 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
                     return@onSuccess
                 }
                 pushSnapshotAndApply { it.copy(segments = parsed.segments) }
-                _selectedWordIds.value = parsed.segments.firstOrNull()?.words?.map { it.id }?.toSet().orEmpty()
+                _selectedWordIds.value = emptySet()
                 seekTo(parsed.segments.first().start)
                 val fixNote = if (parsed.repairedCount > 0) " (${parsed.repairedCount} timecodes fixed)" else ""
                 _toastMessage.value = "Imported ${parsed.segments.size} SRT cues$fixNote"
@@ -927,7 +927,7 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
             }.sortedBy { it.start }
             project.copy(segments = updated)
         }
-        _selectedWordIds.value = secondWords.map { it.id }.toSet()
+        _selectedWordIds.value = emptySet()
         seekTo(splitAt)
         _toastMessage.value = "Caption split into 2 clips"
     }

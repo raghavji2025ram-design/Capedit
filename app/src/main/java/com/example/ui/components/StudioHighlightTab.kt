@@ -274,7 +274,7 @@ fun StudioHighlightTab(
                                 RoundedCornerShape(50)
                             )
                             .clickable {
-                                onSelectSegment(seg)
+                                onClearSelection()
                                 onSeekTo(seg.start)
                             }
                             .padding(horizontal = 10.dp, vertical = 5.dp),

@@ -358,8 +358,7 @@ fun EditorScreen(
                 modifier = Modifier
                     .fillMaxHeight()
                     .aspectRatio(9f / 16f)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(Color.Black)
+                    .background(Color.Black, RoundedCornerShape(8.dp))
                     .border(1.dp, CapDivider, RoundedCornerShape(8.dp))
             ) {
                 VideoPlayerSurface(
@@ -373,7 +372,9 @@ fun EditorScreen(
                         onSeekTo(0L)
                     },
                     onDurationDetected = onDurationDetected,
-                    modifier = Modifier.fillMaxSize()
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(RoundedCornerShape(8.dp))
                 )
                 CaptionOverlay(
                     project = project,
@@ -622,7 +623,7 @@ fun EditorScreen(
                         onOpenRetranscribe = { retranscribeDialogVisible = true },
                         onAutoHighlight = onAutoHighlight,
                         onSelectSegment = { seg ->
-                            onSelectSegment(seg)
+                            onClearSelection()
                             onSeekTo(seg.start)
                         },
                         onEditSegment = { editingSegmentDialog = it },
@@ -630,7 +631,10 @@ fun EditorScreen(
                         onDeleteSegment = { onDeleteSegment(it.id) },
                         onWordClick = onWordTapped,
                         onToggleWordSelection = onToggleWordSelection,
-                        onOpenHighlightTab = { activeTab = StudioTab.HIGHLIGHT }
+                        onOpenHighlightTab = {
+                            onClearSelection()
+                            activeTab = StudioTab.HIGHLIGHT
+                        }
                     )
 
                     StudioTab.HIGHLIGHT -> StudioHighlightTab(
@@ -775,7 +779,12 @@ fun EditorScreen(
                     activeTab = if (activeTab == StudioTab.CAPTIONS) null else StudioTab.CAPTIONS
                 }
                 BottomStudioNavItem(Icons.Rounded.AutoFixHigh, "Highlight", activeTab == StudioTab.HIGHLIGHT, Modifier.weight(1f).testTag("tab_highlight")) {
-                    activeTab = if (activeTab == StudioTab.HIGHLIGHT) null else StudioTab.HIGHLIGHT
+                    if (activeTab == StudioTab.HIGHLIGHT) {
+                        activeTab = null
+                    } else {
+                        onClearSelection()
+                        activeTab = StudioTab.HIGHLIGHT
+                    }
                 }
                 BottomStudioNavItem(Icons.Outlined.Palette, "Style", activeTab == StudioTab.STYLE, Modifier.weight(1f).testTag("tab_style")) {
                     activeTab = if (activeTab == StudioTab.STYLE) null else StudioTab.STYLE

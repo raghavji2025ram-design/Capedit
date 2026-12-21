@@ -2,6 +2,8 @@ package com.example.ui.components
 
 import android.graphics.Bitmap
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.exponentialDecay
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -10,10 +12,14 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -166,6 +172,9 @@ fun CaptionTimeline(
     }
 
     val haptics = LocalHapticFeedback.current
+    val coroutineScope = rememberCoroutineScope()
+    val flingAnim = remember { Animatable(0f) }
+    val decaySpec = remember { exponentialDecay<Float>(frictionMultiplier = 0.42f, absVelocityThreshold = 4f) }
     val latestPlaybackMs by rememberUpdatedState(playbackMs)
     val latestDurationMs by rememberUpdatedState(safeDurationMs)
     val latestOnSeek by rememberUpdatedState(onSeekTo)
@@ -174,6 +183,13 @@ fun CaptionTimeline(
     val latestOnUpdateTiming by rememberUpdatedState(onUpdateSegmentTiming)
     val latestOnMoveStart by rememberUpdatedState(onMoveSegmentStart)
     val latestOnMove by rememberUpdatedState(onMoveSegment)
+    val latestOnClearSelection by rememberUpdatedState(onClearSelection)
+
+    LaunchedEffect(isPlaying) {
+        if (isPlaying) {
+            flingAnim.stop()
+        }
+    }
 
     Column(
         modifier = modifier
@@ -193,16 +209,18 @@ fun CaptionTimeline(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(
                     onClick = {
+                        coroutineScope.launch { flingAnim.stop() }
                         val currentCue = segments.firstOrNull { playbackMs in (it.start + 350L)..it.end }
                         if (currentCue != null) {
-                            onSelectSegment(currentCue)
+                            onClearSelection()
                             onSeekTo(currentCue.start)
                         } else {
                             val prev = segments.lastOrNull { it.start < playbackMs - 300L }
                             if (prev != null) {
-                                onSelectSegment(prev)
+                                onClearSelection()
                                 onSeekTo(prev.start)
                             } else {
+                                onClearSelection()
                                 onSeekTo(0L)
                             }
                         }
@@ -221,7 +239,10 @@ fun CaptionTimeline(
                         .size(36.dp)
                         .clip(CircleShape)
                         .background(CapSelectionYellow)
-                        .clickable(onClick = onTogglePlayPause)
+                        .clickable {
+                            coroutineScope.launch { flingAnim.stop() }
+                            onTogglePlayPause()
+                        }
                         .testTag("play_pause_button"),
                     contentAlignment = Alignment.Center
                 ) {
@@ -235,9 +256,10 @@ fun CaptionTimeline(
 
                 IconButton(
                     onClick = {
+                        coroutineScope.launch { flingAnim.stop() }
                         val next = segments.firstOrNull { it.start > playbackMs + 150L }
                         if (next != null) {
-                            onSelectSegment(next)
+                            onClearSelection()
                             onSeekTo(next.start)
                         }
                     }
@@ -437,12 +459,24 @@ fun CaptionTimeline(
                 .height(126.dp)
                 .background(CapBackground)
                 .border(0.5.dp, CapDivider)
+                .pointerInput(Unit) {
+                    // Stop any active momentum glide immediately on finger touch
+                    while (true) {
+                        awaitPointerEventScope {
+                            awaitFirstDown(requireUnconsumed = false)
+                            if (flingAnim.isRunning) {
+                                coroutineScope.launch { flingAnim.stop() }
+                            }
+                        }
+                    }
+                }
                 .pointerInput(pxPerSecDp) {
                     val pxPerMs = with(density) { pxPerSecDp.dp.toPx() } / 1000f
                     detectTapGestures { offset ->
+                        coroutineScope.launch { flingAnim.stop() }
                         if (activeActionSegmentId != null) {
                             activeActionSegmentId = null
-                            onClearSelection()
+                            latestOnClearSelection()
                         } else {
                             val center = size.width / 2f
                             val deltaMs = ((offset.x - center) / pxPerMs.coerceAtLeast(0.001f)).toLong()
@@ -454,13 +488,40 @@ fun CaptionTimeline(
                 .pointerInput(pxPerSecDp) {
                     val pxPerMs = with(density) { pxPerSecDp.dp.toPx() } / 1000f
                     var scrubBaseMs = 0f
+                    var velocityTracker = VelocityTracker()
                     detectHorizontalDragGestures(
                         onDragStart = {
+                            coroutineScope.launch { flingAnim.stop() }
                             scrubBaseMs = latestPlaybackMs.toFloat()
+                            velocityTracker = VelocityTracker()
+                        },
+                        onDragEnd = {
+                            if (draggingSegmentId == null) {
+                                val velPxPerSec = velocityTracker.calculateVelocity().x
+                                val velMsPerSec = (-velPxPerSec / pxPerMs.coerceAtLeast(0.001f))
+                                if (kotlin.math.abs(velMsPerSec) > 120f) {
+                                    val maxMs = latestDurationMs.toFloat()
+                                    val startVal = scrubBaseMs.coerceIn(0f, maxMs)
+                                    coroutineScope.launch {
+                                        flingAnim.snapTo(startVal)
+                                        flingAnim.updateBounds(lowerBound = 0f, upperBound = maxMs)
+                                        flingAnim.animateDecay(
+                                            initialVelocity = velMsPerSec * 1.15f,
+                                            animationSpec = decaySpec
+                                        ) {
+                                            latestOnSeek(value.toLong().coerceIn(0L, latestDurationMs))
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        onDragCancel = {
+                            coroutineScope.launch { flingAnim.stop() }
                         },
                         onHorizontalDrag = { change, dragAmount ->
                             if (draggingSegmentId == null) {
                                 change.consume()
+                                velocityTracker.addPosition(change.uptimeMillis, change.position)
                                 scrubBaseMs = (scrubBaseMs - dragAmount / pxPerMs.coerceAtLeast(0.001f))
                                     .coerceIn(0f, latestDurationMs.toFloat())
                                 latestOnSeek(scrubBaseMs.toLong())
@@ -696,8 +757,9 @@ fun CaptionTimeline(
                             shape = RoundedCornerShape(9.dp)
                         )
                         .clickable {
+                            coroutineScope.launch { flingAnim.stop() }
                             activeActionSegmentId = seg.id
-                            onSelectSegment(seg)
+                            onClearSelection()
                             if (playbackMs !in seg.start..seg.end) {
                                 onSeekTo(seg.start)
                             }

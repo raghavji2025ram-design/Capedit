@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -45,6 +46,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -142,8 +144,14 @@ fun CaptionOverlay(
             )
     ) {
         val containerMaxWidth = maxWidth
+        val containerMaxHeight = maxHeight
         val boxW = with(density) { containerMaxWidth.toPx() }
-        val boxH = with(density) { maxHeight.toPx() }
+        val boxH = with(density) { containerMaxHeight.toPx() }
+        // Compute true available span along the rotated text axis so ±90° text never gets squeezed or cut off
+        val rotRad = Math.toRadians(boxRotationDeg.toDouble())
+        val rotCos = abs(cos(rotRad)).toFloat()
+        val rotSin = abs(sin(rotRad)).toFloat()
+        val rotatedMaxWidth = (containerMaxWidth * 0.90f) * rotCos + (containerMaxHeight * 0.92f) * rotSin
 
         // Subtle alignment guide lines when dragging, rotating, or snapped near center/cardinal angles
         if (showBoundingBox && (isDraggingBox || isRotating || (abs(boxRotationDeg) > 0.1f && isSnappedCardinal))) {
@@ -207,6 +215,7 @@ fun CaptionOverlay(
         Box(
             modifier = Modifier
                 .align(Alignment.Center)
+                .wrapContentWidth(unbounded = true)
                 .offset {
                     IntOffset(
                         x = (project.boxOffsetX * boxW).roundToInt(),
@@ -215,11 +224,14 @@ fun CaptionOverlay(
                 }
                 .graphicsLayer {
                     rotationZ = boxRotationDeg
+                    clip = false
                 }
         ) {
-            // Main caption box with border (all animations run silky word-by-word inside)
+            // Main caption box with border (unbounded rotated width so words never clip or break mid-word)
             Box(
                 modifier = Modifier
+                    .wrapContentWidth(unbounded = true)
+                    .widthIn(max = rotatedMaxWidth)
                     .then(
                         if (showBoundingBox) {
                             val borderColor = when {
@@ -233,18 +245,19 @@ fun CaptionOverlay(
                                     color = borderColor,
                                     shape = RoundedCornerShape(6.dp)
                                 )
-                                .padding(horizontal = 8.dp, vertical = 5.dp)
-                        } else Modifier
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                        } else {
+                            Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
+                        }
                     )
-                    .widthIn(max = containerMaxWidth * 0.86f)
             ) {
                 var charCursor = 0
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(
-                        (5f * previewScale).dp,
+                        (6f * previewScale).dp,
                         Alignment.CenterHorizontally
                     ),
-                    verticalArrangement = Arrangement.spacedBy((2f * previewScale).dp),
+                    verticalArrangement = Arrangement.spacedBy((3f * previewScale).dp),
                     modifier = Modifier.align(Alignment.Center)
                 ) {
                     activeSegment.words.forEachIndexed { wIdx, word ->
@@ -557,139 +570,168 @@ private fun StyledCaptionWord(
     val hasBoxBorder = style.boxBorderWidth > 0.1f
     val boxBorderCol = parseHexColor(style.boxBorderColor ?: style.outlineColor, Color.White)
     val boxShape = RoundedCornerShape((6f * previewScale).dp)
+    val platformStyle = remember { PlatformTextStyle(includeFontPadding = true) }
+    val overhangPadX = (if (style.italic || style.fontFamily.contains("Script", true) || style.fontFamily.contains("Cursive", true) || style.fontFamily.contains("Dancing", true) || style.fontFamily.contains("Pacifico", true) || style.fontFamily.contains("Caveat", true) || style.fontFamily.contains("Great", true) || style.fontFamily.contains("Alex", true) || style.fontFamily.contains("Satisfy", true) || style.fontFamily.contains("Lobster", true)) 5f else 2f) * previewScale
 
+    // Draw background/border behind text WITHOUT clipping so cursive overhangs, outlines & glows are never cut off
     Box(
         modifier = modifier
-            .then(
-                if (hasBoxBg || hasBoxBorder) {
-                    Modifier
-                        .clip(boxShape)
-                        .then(if (hasBoxBg) Modifier.background(boxBg!!) else Modifier)
-                        .then(
-                            if (hasBoxBorder) {
-                                Modifier.border(
-                                    width = (style.boxBorderWidth * previewScale * 0.9f).coerceAtLeast(1f).dp,
-                                    color = boxBorderCol,
-                                    shape = boxShape
-                                )
-                            } else Modifier
-                        )
-                        .padding(horizontal = (6f * previewScale).dp, vertical = (2.5f * previewScale).dp)
-                } else Modifier
+            .graphicsLayer { clip = false }
+            .padding(
+                horizontal = (if (hasBoxBg || hasBoxBorder) 2f else overhangPadX * 0.5f).dp,
+                vertical = (1f * previewScale).dp
             ),
         contentAlignment = Alignment.Center
     ) {
-        // Multi-layer soft glow halo behind stroke & fill (also powers GLOW_PULSE anime animation)
-        if (effectiveGlow) {
-            Text(
-                text = displayText,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.alpha((0.68f * glowStrength).coerceIn(0.18f, 0.95f)),
-                style = TextStyle(
-                    fontFamily = fontFamily,
-                    fontWeight = fontWeight,
-                    fontStyle = fontStyle,
-                    fontSize = fontSizeSp,
-                    lineHeight = fontSizeSp * 1.18f,
-                    color = glowCol,
-                    shadow = Shadow(
+        if (hasBoxBg || hasBoxBorder) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .then(if (hasBoxBg) Modifier.background(boxBg!!, boxShape) else Modifier)
+                    .then(
+                        if (hasBoxBorder) {
+                            Modifier.border(
+                                width = (style.boxBorderWidth * previewScale * 0.9f).coerceAtLeast(1f).dp,
+                                color = boxBorderCol,
+                                shape = boxShape
+                            )
+                        } else Modifier
+                    )
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .graphicsLayer { clip = false }
+                .padding(
+                    horizontal = ((if (hasBoxBg || hasBoxBorder) 6f else 0f) + overhangPadX).dp,
+                    vertical = (if (hasBoxBg || hasBoxBorder) 2.5f else 1f).times(previewScale).dp
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            // Multi-layer soft glow halo behind stroke & fill (also powers GLOW_PULSE anime animation)
+            if (effectiveGlow) {
+                Text(
+                    text = displayText,
+                    softWrap = false,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.alpha((0.68f * glowStrength).coerceIn(0.18f, 0.95f)),
+                    style = TextStyle(
+                        fontFamily = fontFamily,
+                        fontWeight = fontWeight,
+                        fontStyle = fontStyle,
+                        fontSize = fontSizeSp,
+                        lineHeight = fontSizeSp * 1.24f,
+                        platformStyle = platformStyle,
                         color = glowCol,
-                        offset = Offset.Zero,
-                        blurRadius = 32f * glowStrength * previewScale
+                        shadow = Shadow(
+                            color = glowCol,
+                            offset = Offset.Zero,
+                            blurRadius = 32f * glowStrength * previewScale
+                        )
                     )
                 )
-            )
-            Text(
-                text = displayText,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.alpha((0.5f * glowStrength).coerceIn(0.15f, 0.85f)),
-                style = TextStyle(
-                    fontFamily = fontFamily,
-                    fontWeight = fontWeight,
-                    fontStyle = fontStyle,
-                    fontSize = fontSizeSp,
-                    lineHeight = fontSizeSp * 1.18f,
-                    color = glowCol,
-                    shadow = Shadow(
+                Text(
+                    text = displayText,
+                    softWrap = false,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.alpha((0.5f * glowStrength).coerceIn(0.15f, 0.85f)),
+                    style = TextStyle(
+                        fontFamily = fontFamily,
+                        fontWeight = fontWeight,
+                        fontStyle = fontStyle,
+                        fontSize = fontSizeSp,
+                        lineHeight = fontSizeSp * 1.24f,
+                        platformStyle = platformStyle,
                         color = glowCol,
-                        offset = Offset.Zero,
-                        blurRadius = 14f * glowStrength * previewScale
+                        shadow = Shadow(
+                            color = glowCol,
+                            offset = Offset.Zero,
+                            blurRadius = 14f * glowStrength * previewScale
+                        )
                     )
-                )
-            )
-        }
-
-        // Cross-API Soft Blur ghost focus pass for BLUR_REVEAL & SPARKLE_FADE anime transitions
-        if (softBlurAmount > 0.04f) {
-            val spread = softBlurAmount * 14f * previewScale
-            Text(
-                text = displayText,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.alpha((softBlurAmount * 0.45f).coerceIn(0f, 0.45f)),
-                style = TextStyle(
-                    fontFamily = fontFamily,
-                    fontWeight = fontWeight,
-                    fontStyle = fontStyle,
-                    fontSize = fontSizeSp,
-                    lineHeight = fontSizeSp * 1.18f,
-                    color = fillColor,
-                    shadow = Shadow(
-                        color = fillColor.copy(alpha = 0.8f),
-                        offset = Offset.Zero,
-                        blurRadius = spread.coerceAtLeast(1f) * 2.2f
-                    )
-                )
-            )
-        }
-
-        // Outline stroke layer
-        if (style.outlineWidth > 0.1f) {
-            Text(
-                text = displayText,
-                textAlign = TextAlign.Center,
-                style = TextStyle(
-                    fontFamily = fontFamily,
-                    fontWeight = fontWeight,
-                    fontStyle = fontStyle,
-                    fontSize = fontSizeSp,
-                    lineHeight = fontSizeSp * 1.18f,
-                    color = outlineColor,
-                    drawStyle = Stroke(
-                        width = style.outlineWidth * 2.2f * previewScale,
-                        join = StrokeJoin.Round
-                    ),
-                    shadow = if (style.shadow || style.glow) shadow else null
-                )
-            )
-        }
-
-        // Foreground fill layer
-        Text(
-            text = displayText,
-            textAlign = TextAlign.Center,
-            style = if (textBrush != null) {
-                TextStyle(
-                    fontFamily = fontFamily,
-                    fontWeight = fontWeight,
-                    fontStyle = fontStyle,
-                    fontSize = fontSizeSp,
-                    lineHeight = fontSizeSp * 1.18f,
-                    brush = textBrush,
-                    textDecoration = decoration
-                )
-            } else {
-                TextStyle(
-                    fontFamily = fontFamily,
-                    fontWeight = fontWeight,
-                    fontStyle = fontStyle,
-                    fontSize = fontSizeSp,
-                    lineHeight = fontSizeSp * 1.18f,
-                    color = fillColor,
-                    textDecoration = decoration,
-                    shadow = if (style.outlineWidth <= 0.1f) shadow else null
                 )
             }
-        )
+
+            // Cross-API Soft Blur ghost focus pass for BLUR_REVEAL & SPARKLE_FADE anime transitions
+            if (softBlurAmount > 0.04f) {
+                val spread = softBlurAmount * 14f * previewScale
+                Text(
+                    text = displayText,
+                    softWrap = false,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.alpha((softBlurAmount * 0.45f).coerceIn(0f, 0.45f)),
+                    style = TextStyle(
+                        fontFamily = fontFamily,
+                        fontWeight = fontWeight,
+                        fontStyle = fontStyle,
+                        fontSize = fontSizeSp,
+                        lineHeight = fontSizeSp * 1.24f,
+                        platformStyle = platformStyle,
+                        color = fillColor,
+                        shadow = Shadow(
+                            color = fillColor.copy(alpha = 0.8f),
+                            offset = Offset.Zero,
+                            blurRadius = spread.coerceAtLeast(1f) * 2.2f
+                        )
+                    )
+                )
+            }
+
+            // Outline stroke layer
+            if (style.outlineWidth > 0.1f) {
+                Text(
+                    text = displayText,
+                    softWrap = false,
+                    textAlign = TextAlign.Center,
+                    style = TextStyle(
+                        fontFamily = fontFamily,
+                        fontWeight = fontWeight,
+                        fontStyle = fontStyle,
+                        fontSize = fontSizeSp,
+                        lineHeight = fontSizeSp * 1.24f,
+                        platformStyle = platformStyle,
+                        color = outlineColor,
+                        drawStyle = Stroke(
+                            width = style.outlineWidth * 2.2f * previewScale,
+                            join = StrokeJoin.Round
+                        ),
+                        shadow = if (style.shadow || style.glow) shadow else null
+                    )
+                )
+            }
+
+            // Foreground fill layer
+            Text(
+                text = displayText,
+                softWrap = false,
+                textAlign = TextAlign.Center,
+                style = if (textBrush != null) {
+                    TextStyle(
+                        fontFamily = fontFamily,
+                        fontWeight = fontWeight,
+                        fontStyle = fontStyle,
+                        fontSize = fontSizeSp,
+                        lineHeight = fontSizeSp * 1.24f,
+                        platformStyle = platformStyle,
+                        brush = textBrush,
+                        textDecoration = decoration
+                    )
+                } else {
+                    TextStyle(
+                        fontFamily = fontFamily,
+                        fontWeight = fontWeight,
+                        fontStyle = fontStyle,
+                        fontSize = fontSizeSp,
+                        lineHeight = fontSizeSp * 1.24f,
+                        platformStyle = platformStyle,
+                        color = fillColor,
+                        textDecoration = decoration,
+                        shadow = if (style.outlineWidth <= 0.1f) shadow else null
+                    )
+                }
+            )
+        }
     }
 }
 

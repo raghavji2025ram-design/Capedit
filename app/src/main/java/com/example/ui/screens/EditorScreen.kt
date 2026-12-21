@@ -34,6 +34,7 @@ import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Subtitles
 import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloseFullscreen
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
@@ -189,7 +190,7 @@ fun EditorScreen(
     onResetExportState: () -> Unit,
     onShareExport: (ExportResult) -> Unit
 ) {
-    var activeTab by remember { mutableStateOf(StudioTab.CAPTIONS) }
+    var activeTab by remember { mutableStateOf<StudioTab?>(null) }
     var previewWeight by remember { mutableFloatStateOf(0.46f) } // draggable split 0.34f..0.76f
     var isTimelineCollapsed by remember { mutableStateOf(false) }
     var applyStyleToSelectedOnly by remember { mutableStateOf(false) }
@@ -230,6 +231,7 @@ fun EditorScreen(
                 showExportSheet = false
             }
             isFullscreen -> onExitFullscreen()
+            activeTab != null -> activeTab = null
             else -> onClose()
         }
     }
@@ -339,6 +341,7 @@ fun EditorScreen(
         // ---- CENTERED VIDEO PREVIEW STAGE ----
         val effectivePreviewWeight = when {
             isFullscreen -> 1f
+            activeTab == null -> 1f
             isTimelineCollapsed -> (previewWeight + 0.14f).coerceIn(0.62f, 0.78f)
             else -> previewWeight.coerceIn(0.34f, 0.72f)
         }
@@ -544,20 +547,64 @@ fun EditorScreen(
             )
         }
 
-        // ---- TABBED STUDIO CONTROL DECK ----
-        if (!isFullscreen) {
+        // ---- TABBED STUDIO CONTROL DECK (Hidden by default; shown ONLY when a tab is clicked) ----
+        val currentOpenTab = activeTab
+        if (!isFullscreen && currentOpenTab != null) {
             val deckWeight = if (isTimelineCollapsed) {
                 (1f - effectivePreviewWeight).coerceIn(0.24f, 0.38f)
             } else {
                 (1f - effectivePreviewWeight).coerceIn(0.28f, 0.66f)
             }
-            Box(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(deckWeight)
                     .background(CapSheet)
+                    .testTag("studio_control_deck")
             ) {
-                when (activeTab) {
+                // Compact Drawer Header with one-tap Close back to clean timeline
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(34.dp)
+                        .background(CapBackground.copy(alpha = 0.6f))
+                        .padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = when (currentOpenTab) {
+                            StudioTab.CAPTIONS -> "Captions"
+                            StudioTab.HIGHLIGHT -> "Highlight"
+                            StudioTab.STYLE -> "Style"
+                            StudioTab.MOTION -> "Motion"
+                            StudioTab.ROTATE -> "Rotate"
+                        },
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = CapSelectionYellow
+                    )
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(CapChip)
+                            .clickable { activeTab = null }
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                            .testTag("close_studio_panel_button"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Hide panel",
+                            tint = CapTextSecondary,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Text("Hide", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = CapTextSecondary)
+                    }
+                }
+                Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                when (currentOpenTab) {
                     StudioTab.CAPTIONS -> StudioCaptionsTab(
                         project = project,
                         playbackMs = playbackMs,
@@ -703,9 +750,12 @@ fun EditorScreen(
                         onSelectPosition = onSelectPositionPreset
                     )
                 }
+                }
             }
+        }
 
-            // ---- BOTTOM STUDIO NAVIGATION TABS (5 Tabs with dedicated Highlight) ----
+        // ---- BOTTOM STUDIO NAVIGATION TABS (Tap to open, tap again to hide) ----
+        if (!isFullscreen) {
             HorizontalDivider(color = CapDivider, thickness = 1.dp)
             Row(
                 modifier = Modifier
@@ -716,19 +766,19 @@ fun EditorScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 BottomStudioNavItem(Icons.Outlined.Subtitles, "Captions", activeTab == StudioTab.CAPTIONS, Modifier.weight(1f).testTag("tab_captions")) {
-                    activeTab = StudioTab.CAPTIONS
+                    activeTab = if (activeTab == StudioTab.CAPTIONS) null else StudioTab.CAPTIONS
                 }
                 BottomStudioNavItem(Icons.Rounded.AutoFixHigh, "Highlight", activeTab == StudioTab.HIGHLIGHT, Modifier.weight(1f).testTag("tab_highlight")) {
-                    activeTab = StudioTab.HIGHLIGHT
+                    activeTab = if (activeTab == StudioTab.HIGHLIGHT) null else StudioTab.HIGHLIGHT
                 }
                 BottomStudioNavItem(Icons.Outlined.Palette, "Style", activeTab == StudioTab.STYLE, Modifier.weight(1f).testTag("tab_style")) {
-                    activeTab = StudioTab.STYLE
+                    activeTab = if (activeTab == StudioTab.STYLE) null else StudioTab.STYLE
                 }
                 BottomStudioNavItem(Icons.Outlined.Animation, "Motion", activeTab == StudioTab.MOTION, Modifier.weight(1f).testTag("tab_motion")) {
-                    activeTab = StudioTab.MOTION
+                    activeTab = if (activeTab == StudioTab.MOTION) null else StudioTab.MOTION
                 }
                 BottomStudioNavItem(Icons.Rounded.RotateRight, "Rotate", activeTab == StudioTab.ROTATE, Modifier.weight(1f).testTag("tab_rotate")) {
-                    activeTab = StudioTab.ROTATE
+                    activeTab = if (activeTab == StudioTab.ROTATE) null else StudioTab.ROTATE
                 }
             }
         }

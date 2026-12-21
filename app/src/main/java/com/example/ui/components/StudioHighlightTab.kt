@@ -726,23 +726,50 @@ fun StudioHighlightTab(
             }
         }
 
-        // ---- 6. Per-Word Animation (selected word(s) only) ----
+        // ---- 6. Per-Word Animation (selected word(s) only, smooth + Right → toggle) ----
         val wordAnim = editStyle.animation ?: CaptionAnimation.NONE
+        val wordDir = editStyle.animationDirection
+        val isWordRight = wordDir == com.example.data.model.CaptionAnimationDirection.RIGHT
         HighlightSectionCard(
             title = "Word animation",
             trailing = {
-                sampleWord?.let { w ->
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     Text(
-                        text = "Preview",
-                        fontSize = 11.sp,
+                        text = if (isWordRight) "Right →" else "Classic",
+                        fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
-                        color = CapBackground,
+                        color = if (isWordRight) CapBackground else CapAccentCyan,
                         modifier = Modifier
                             .clip(RoundedCornerShape(50))
-                            .background(CapSelectionYellow)
-                            .clickable { onPreviewSelectedWord(w) }
-                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                            .background(if (isWordRight) CapAccentCyan else CapBackground)
+                            .border(1.dp, CapAccentCyan, RoundedCornerShape(50))
+                            .clickable {
+                                val nextDir = if (isWordRight) {
+                                    com.example.data.model.CaptionAnimationDirection.DEFAULT
+                                } else {
+                                    com.example.data.model.CaptionAnimationDirection.RIGHT
+                                }
+                                onApplyStyleToSelected { it.copy(animationDirection = nextDir) }
+                                sampleWord?.let(onPreviewSelectedWord)
+                            }
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
                     )
+                    sampleWord?.let { w ->
+                        Text(
+                            text = "Preview",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = CapBackground,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(CapSelectionYellow)
+                                .clickable { onPreviewSelectedWord(w) }
+                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
                 }
             }
         ) {
@@ -774,8 +801,8 @@ fun StudioHighlightTab(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = anim.displayName,
-                            fontSize = 11.sp,
+                            text = if (isWordRight && anim != CaptionAnimation.NONE) "${anim.displayName} →" else anim.displayName,
+                            fontSize = 10.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = if (selected) CapAccentCyan else CapTextPrimary,
                             maxLines = 1,

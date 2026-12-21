@@ -182,84 +182,30 @@ fun CaptionOverlay(
         } else {
             project.globalStyle.animation ?: CaptionAnimation.NONE
         }
+        val segDir = if (activeSegment.animation != CaptionAnimation.NONE) {
+            activeSegment.animationDirection
+        } else {
+            project.globalStyle.animationDirection
+        }
         val elapsed = (playbackMs - activeSegment.start).coerceAtLeast(0L)
-        val dur = activeSegment.animationDurationMs.coerceIn(100L, 10_000L).toFloat()
+        val segDur = activeSegment.animationDurationMs.coerceIn(120L, 10_000L).toFloat()
         val isPlayingSeg = playbackMs in activeSegment.start..activeSegment.end
-        val p = if (isPlayingSeg) (elapsed / dur).coerceIn(0f, 1f) else 1f
-        val timeSec = elapsed / 1000f
-
-        val segScale = when (segAnim) {
-            CaptionAnimation.POP_IN -> when {
-                p < 0.58f -> 0.58f + (p / 0.58f) * 0.50f
-                p < 1f -> 1.08f - ((p - 0.58f) / 0.42f) * 0.08f
-                else -> 1f
-            }
-            CaptionAnimation.SOFT_ZOOM -> {
-                val eased = 1f - (1f - p).pow(4)
-                0.86f + 0.14f * eased
-            }
-            CaptionAnimation.CINEMATIC_ZOOM -> {
-                val eased = easeOutCubic(p)
-                0.90f + 0.20f * eased
-            }
-            CaptionAnimation.BLUR_REVEAL -> {
-                1.08f - 0.08f * easeOutCubic(p)
-            }
-            CaptionAnimation.HEARTBEAT -> {
-                if (isPlayingSeg) {
-                    val beat = ((timeSec * 1.65f) % 1f)
-                    val thump1 = if (beat < 0.16f) sin((beat / 0.16f) * PI.toFloat()) else 0f
-                    val thump2 = if (beat in 0.22f..0.38f) sin(((beat - 0.22f) / 0.16f) * PI.toFloat()) * 0.65f else 0f
-                    1f + 0.11f * (thump1 + thump2)
-                } else 1f
-            }
-            CaptionAnimation.GLITCH_SNAP -> {
-                if (p < 0.45f) 1f + sin(p * 42f) * 0.08f * (1f - p / 0.45f) else 1f
-            }
-            else -> 1f
-        }
-        val segAlpha = when (segAnim) {
-            CaptionAnimation.POP_IN -> (p * 2.8f).coerceIn(0f, 1f)
-            CaptionAnimation.FADE, CaptionAnimation.SLIDE_UP, CaptionAnimation.SLIDE_LEFT -> easeOutCubic(p)
-            CaptionAnimation.SMOOTH_RISE, CaptionAnimation.SOFT_ZOOM, CaptionAnimation.CINEMATIC_ZOOM -> (1f - (1f - p).pow(3)).coerceIn(0f, 1f)
-            CaptionAnimation.BLUR_REVEAL -> easeOutCubic(p).coerceIn(0.18f, 1f)
-            CaptionAnimation.FLOAT_DRIFT -> (p * 2.4f).coerceIn(0f, 1f)
-            CaptionAnimation.SPARKLE_FADE -> (easeOutCubic(p) * (0.90f + 0.10f * sin(timeSec * 5.2f))).coerceIn(0f, 1f)
-            CaptionAnimation.GLITCH_SNAP -> if (p < 0.35f && sin(p * 65f) > 0.55f) 0.55f else 1f
-            else -> 1f
-        }
-        val segShiftX = when (segAnim) {
-            CaptionAnimation.SLIDE_LEFT -> (1f - easeOutQuint(p)) * 78f * previewScale
-            CaptionAnimation.FLOAT_DRIFT -> if (isPlayingSeg) sin(timeSec * 1.4f) * 7f * previewScale else 0f
-            CaptionAnimation.GLITCH_SNAP -> if (p < 0.48f) sin(p * 74f) * 14f * previewScale * (1f - p / 0.48f) else 0f
-            else -> 0f
-        }
-        val segShiftY = when (segAnim) {
-            CaptionAnimation.SLIDE_UP -> (1f - easeOutCubic(p)) * 28f * previewScale
-            CaptionAnimation.SMOOTH_RISE -> (1f - easeOutQuint(p)) * 34f * previewScale
-            CaptionAnimation.FLOAT_DRIFT -> if (isPlayingSeg) cos(timeSec * 1.85f) * 8f * previewScale else 0f
-            CaptionAnimation.SPARKLE_FADE -> (1f - easeOutCubic(p)) * 18f * previewScale
-            else -> 0f
-        }
-        val segBlurAmount = when (segAnim) {
-            CaptionAnimation.BLUR_REVEAL -> (1f - easeOutCubic(p)).coerceIn(0f, 1f)
-            CaptionAnimation.SPARKLE_FADE -> ((1f - easeOutCubic(p)) * 0.45f).coerceIn(0f, 1f)
-            else -> 0f
-        }
-        val segGlowBoost = when (segAnim) {
-            CaptionAnimation.GLOW_PULSE -> if (isPlayingSeg) 0.65f + 0.55f * (0.5f + 0.5f * sin(timeSec * 4.2f)) else 0.7f
-            CaptionAnimation.SPARKLE_FADE -> if (isPlayingSeg) 0.35f + 0.25f * (0.5f + 0.5f * sin(timeSec * 5.8f)) else 0f
-            else -> 0f
-        }
+        val p = if (isPlayingSeg) (elapsed / segDur).coerceIn(0f, 1f) else 1f
 
         val totalChars = activeSegment.words.sumOf { it.visibleText.length }.coerceAtLeast(1)
-        val visibleChars = if (segAnim == CaptionAnimation.TYPEWRITER) {
-            (p * totalChars).toInt()
+        val visibleChars = if (segAnim == CaptionAnimation.TYPEWRITER && isPlayingSeg) {
+            val twSpan = (activeSegment.end - activeSegment.start).coerceAtLeast(200L).toFloat()
+            val twProg = (elapsed / minOf(segDur, twSpan)).coerceIn(0f, 1f)
+            (twProg * totalChars).toInt()
         } else totalChars
 
-        val wavePhase = if (segAnim == CaptionAnimation.WAVE && isPlayingSeg) {
-            (elapsed / 260f)
-        } else 0f
+        val wavePhase = if (isPlayingSeg) (elapsed / 260f) else 0f
+
+        // Detect whether words have distinct timestamps; otherwise stagger them smoothly word-by-word
+        val hasDistinctWordTimes = activeSegment.words.size <= 1 ||
+            (activeSegment.words.last().start - activeSegment.words.first().start) >= 80L
+        val autoStaggerMs = ((activeSegment.end - activeSegment.start) /
+            activeSegment.words.size.coerceAtLeast(1)).coerceIn(120L, 420L)
 
         Box(
             modifier = Modifier
@@ -274,7 +220,7 @@ fun CaptionOverlay(
                     rotationZ = boxRotationDeg
                 }
         ) {
-            // Main caption box with border & smooth base motion
+            // Main caption box with border (all animations run silky word-by-word inside)
             Box(
                 modifier = Modifier
                     .then(
@@ -293,13 +239,6 @@ fun CaptionOverlay(
                                 .padding(horizontal = 8.dp, vertical = 5.dp)
                         } else Modifier
                     )
-                    .graphicsLayer {
-                        scaleX = segScale
-                        scaleY = segScale
-                        translationX = segShiftX
-                        translationY = segShiftY
-                        alpha = segAlpha
-                    }
                     .widthIn(max = containerMaxWidth * 0.86f)
             ) {
                 var charCursor = 0
@@ -315,72 +254,141 @@ fun CaptionOverlay(
                         val full = word.visibleText
                         val allowed = (visibleChars - charCursor).coerceIn(0, full.length)
                         charCursor += full.length
-                        val shownText = if (segAnim == CaptionAnimation.TYPEWRITER) {
+                        val shownText = if (segAnim == CaptionAnimation.TYPEWRITER && isPlayingSeg) {
                             full.substring(0, allowed)
                         } else full
 
                         if (shownText.isNotEmpty()) {
                             val st = effectiveStyleFor(word, project.globalStyle)
-                            val isActiveWord = playbackMs in word.start..word.end
                             val wordAnim = st.animation ?: segAnim
-                            val wElapsed = (playbackMs - word.start).coerceAtLeast(0L)
-                            val wDur = st.animationDurationMs.coerceAtLeast(100L).toFloat()
-                            val wp = (wElapsed / wDur).coerceIn(0f, 1f)
+                            val wordDir = if (st.animation != null && st.animation != CaptionAnimation.NONE) {
+                                st.animationDirection
+                            } else {
+                                segDir
+                            }
+                            val isRightDir = wordDir == com.example.data.model.CaptionAnimationDirection.RIGHT
+                            val rawWordStart = if (hasDistinctWordTimes) {
+                                word.start.coerceIn(activeSegment.start, activeSegment.end)
+                            } else {
+                                activeSegment.start + wIdx * autoStaggerMs
+                            }
+                            val wElapsed = playbackMs - rawWordStart
+                            val wDur = (if (st.animation != null) st.animationDurationMs else activeSegment.animationDurationMs)
+                                .coerceIn(120L, 10_000L).toFloat()
 
-                            val hasWordAnim = st.animation != null && st.animation != CaptionAnimation.NONE
-                            val wTimeSec = wElapsed / 1000f
-                            val wScale = when {
-                                wordAnim == CaptionAnimation.WORD_BOUNCE && isActiveWord ->
+                            // When parked/editing outside playback range, show all words crisply at 100%
+                            val wp = if (!isPlayingSeg || wordAnim == CaptionAnimation.NONE) {
+                                1f
+                            } else if (wElapsed < 0L) {
+                                0f
+                            } else {
+                                (wElapsed / wDur).coerceIn(0f, 1f)
+                            }
+                            val wordVisible = !isPlayingSeg || wordAnim == CaptionAnimation.NONE || wElapsed >= 0L
+                            val wTimeSec = wElapsed.coerceAtLeast(0L) / 1000f
+
+                            // Base smooth rightward sweep for the "Right →" version of EVERY animation
+                            val rightGlideX = if (isRightDir && wordAnim != CaptionAnimation.NONE && isPlayingSeg) {
+                                val dist = when (wordAnim) {
+                                    CaptionAnimation.SLIDE_LEFT -> 68f
+                                    CaptionAnimation.SMOOTH_RISE, CaptionAnimation.SLIDE_UP -> 46f
+                                    CaptionAnimation.FLOAT_DRIFT -> 42f
+                                    else -> 40f
+                                }
+                                -(1f - easeOutQuint(wp)) * dist * previewScale
+                            } else 0f
+
+                            val wScale = if (!wordVisible || wordAnim == CaptionAnimation.NONE) 1f else when (wordAnim) {
+                                CaptionAnimation.POP_IN -> when {
+                                    wp < 0.58f -> 0.55f + (wp / 0.58f) * 0.55f
+                                    wp < 1f -> 1.10f - ((wp - 0.58f) / 0.42f) * 0.10f
+                                    else -> 1f
+                                }
+                                CaptionAnimation.WORD_BOUNCE ->
                                     1f + 0.16f * sin(wp * PI.toFloat()).coerceAtLeast(0f)
-                                hasWordAnim && wordAnim == CaptionAnimation.POP_IN && isActiveWord ->
-                                    if (wp < 0.58f) 0.58f + (wp / 0.58f) * 0.52f else 1.10f - ((wp - 0.58f) / 0.42f) * 0.10f
-                                hasWordAnim && wordAnim == CaptionAnimation.SOFT_ZOOM && isActiveWord ->
+                                CaptionAnimation.SOFT_ZOOM ->
                                     0.82f + 0.18f * (1f - (1f - wp).pow(4))
-                                hasWordAnim && wordAnim == CaptionAnimation.CINEMATIC_ZOOM && isActiveWord ->
-                                    0.88f + 0.22f * easeOutCubic(wp)
-                                hasWordAnim && wordAnim == CaptionAnimation.HEARTBEAT && isActiveWord ->
-                                    1f + 0.14f * sin(wp * PI.toFloat() * 2f).coerceAtLeast(0f)
+                                CaptionAnimation.CINEMATIC_ZOOM ->
+                                    0.88f + 0.20f * easeOutCubic(wp)
+                                CaptionAnimation.BLUR_REVEAL ->
+                                    1.10f - 0.10f * easeOutCubic(wp)
+                                CaptionAnimation.HEARTBEAT -> {
+                                    val beat = ((wTimeSec * 1.7f) % 1f)
+                                    val t1 = if (beat < 0.16f) sin((beat / 0.16f) * PI.toFloat()) else 0f
+                                    val t2 = if (beat in 0.22f..0.38f) sin(((beat - 0.22f) / 0.16f) * PI.toFloat()) * 0.65f else 0f
+                                    1f + 0.12f * (t1 + t2)
+                                }
+                                CaptionAnimation.GLITCH_SNAP ->
+                                    if (wp < 0.45f) 1f + sin(wp * 42f) * 0.08f * (1f - wp / 0.45f) else 1f
                                 else -> 1f
                             }
 
-                            val wShiftX = when {
-                                hasWordAnim && wordAnim == CaptionAnimation.SLIDE_LEFT && isActiveWord ->
-                                    (1f - easeOutQuint(wp)) * 34f * previewScale
-                                hasWordAnim && wordAnim == CaptionAnimation.GLITCH_SNAP && isActiveWord && wp < 0.5f ->
-                                    sin(wp * 70f) * 8f * previewScale * (1f - wp / 0.5f)
-                                else -> 0f
+                            val wShiftX = if (!wordVisible || wordAnim == CaptionAnimation.NONE) 0f else {
+                                val ownX = when (wordAnim) {
+                                    CaptionAnimation.SLIDE_LEFT ->
+                                        if (isRightDir) 0f else (1f - easeOutQuint(wp)) * 58f * previewScale
+                                    CaptionAnimation.FLOAT_DRIFT ->
+                                        if (isPlayingSeg) {
+                                            val drift = sin(wTimeSec * 1.4f - wIdx * 0.45f) * 6f * previewScale
+                                            if (isRightDir) drift + 4f * previewScale * easeOutCubic(wp) else drift
+                                        } else 0f
+                                    CaptionAnimation.GLITCH_SNAP ->
+                                        if (wp < 0.48f) sin(wp * 74f) * 11f * previewScale * (1f - wp / 0.48f) else 0f
+                                    else -> 0f
+                                }
+                                ownX + rightGlideX
                             }
 
-                            val wShiftY = when {
-                                wordAnim == CaptionAnimation.WORD_BOUNCE && isActiveWord ->
-                                    -7f * previewScale * sin(wp * PI.toFloat()).coerceAtLeast(0f)
-                                hasWordAnim && wordAnim == CaptionAnimation.SLIDE_UP && isActiveWord ->
-                                    (1f - easeOutCubic(wp)) * 18f * previewScale
-                                hasWordAnim && wordAnim == CaptionAnimation.SMOOTH_RISE && isActiveWord ->
-                                    (1f - easeOutQuint(wp)) * 22f * previewScale
-                                hasWordAnim && wordAnim == CaptionAnimation.FLOAT_DRIFT && isActiveWord ->
-                                    sin(wTimeSec * 2.6f) * 6f * previewScale
-                                (segAnim == CaptionAnimation.WAVE || wordAnim == CaptionAnimation.WAVE) &&
-                                    isPlayingSeg ->
-                                    sin((wavePhase - wIdx * 0.55f).toDouble()).toFloat() * 4.5f * previewScale
+                            val wShiftY = if (!wordVisible || wordAnim == CaptionAnimation.NONE) 0f else when (wordAnim) {
+                                CaptionAnimation.WORD_BOUNCE ->
+                                    -8f * previewScale * sin(wp * PI.toFloat()).coerceAtLeast(0f)
+                                CaptionAnimation.SLIDE_UP ->
+                                    (1f - easeOutCubic(wp)) * 24f * previewScale
+                                CaptionAnimation.SMOOTH_RISE ->
+                                    (1f - easeOutQuint(wp)) * 28f * previewScale
+                                CaptionAnimation.FLOAT_DRIFT ->
+                                    if (isPlayingSeg) cos(wTimeSec * 1.85f - wIdx * 0.45f) * 7f * previewScale else 0f
+                                CaptionAnimation.SPARKLE_FADE ->
+                                    (1f - easeOutCubic(wp)) * 14f * previewScale
+                                CaptionAnimation.WAVE ->
+                                    if (isPlayingSeg) sin((wavePhase - wIdx * 0.55f).toDouble()).toFloat() * 5.2f * previewScale else 0f
                                 else -> 0f
                             }
 
                             val wAlpha = when {
-                                hasWordAnim && (wordAnim == CaptionAnimation.FADE || wordAnim == CaptionAnimation.SPARKLE_FADE) && isActiveWord ->
-                                    easeOutCubic(wp).coerceIn(0.15f, 1f)
-                                hasWordAnim && (wordAnim == CaptionAnimation.SMOOTH_RISE || wordAnim == CaptionAnimation.SOFT_ZOOM || wordAnim == CaptionAnimation.BLUR_REVEAL) && isActiveWord ->
-                                    (1f - (1f - wp).pow(3)).coerceIn(0.22f, 1f)
+                                !wordVisible -> 0f
+                                wordAnim == CaptionAnimation.NONE || !isPlayingSeg -> 1f
+                                wordAnim == CaptionAnimation.POP_IN -> (wp * 3.0f).coerceIn(0f, 1f)
+                                wordAnim == CaptionAnimation.FADE ||
+                                    wordAnim == CaptionAnimation.SLIDE_UP ||
+                                    wordAnim == CaptionAnimation.SLIDE_LEFT -> easeOutCubic(wp)
+                                wordAnim == CaptionAnimation.SMOOTH_RISE ||
+                                    wordAnim == CaptionAnimation.SOFT_ZOOM ||
+                                    wordAnim == CaptionAnimation.CINEMATIC_ZOOM -> (1f - (1f - wp).pow(3)).coerceIn(0f, 1f)
+                                wordAnim == CaptionAnimation.BLUR_REVEAL -> easeOutCubic(wp).coerceIn(0.15f, 1f)
+                                wordAnim == CaptionAnimation.FLOAT_DRIFT -> (wp * 2.5f).coerceIn(0f, 1f)
+                                wordAnim == CaptionAnimation.SPARKLE_FADE -> (easeOutCubic(wp) * (0.90f + 0.10f * sin(wTimeSec * 5.2f))).coerceIn(0f, 1f)
+                                wordAnim == CaptionAnimation.GLITCH_SNAP -> if (wp < 0.35f && sin(wp * 65f) > 0.55f) 0.52f else (wp * 3.5f).coerceIn(0f, 1f)
+                                wordAnim == CaptionAnimation.WAVE ||
+                                    wordAnim == CaptionAnimation.WORD_BOUNCE ||
+                                    wordAnim == CaptionAnimation.GLOW_PULSE ||
+                                    wordAnim == CaptionAnimation.HEARTBEAT -> easeOutCubic((wp * 2.2f).coerceIn(0f, 1f))
                                 else -> 1f
                             }
 
-                            val wordBlur = (if (hasWordAnim && wordAnim == CaptionAnimation.BLUR_REVEAL && isActiveWord) {
-                                (1f - easeOutCubic(wp))
-                            } else 0f).coerceAtLeast(segBlurAmount)
+                            val wordBlur = if (!wordVisible || !isPlayingSeg) 0f else when (wordAnim) {
+                                CaptionAnimation.BLUR_REVEAL -> (1f - easeOutCubic(wp)).coerceIn(0f, 1f)
+                                CaptionAnimation.SPARKLE_FADE -> ((1f - easeOutCubic(wp)) * 0.45f).coerceIn(0f, 1f)
+                                else -> 0f
+                            }
 
-                            val wordGlowBoost = (if (hasWordAnim && wordAnim == CaptionAnimation.GLOW_PULSE && isActiveWord) {
-                                0.6f + 0.55f * sin(wp * PI.toFloat()).coerceAtLeast(0f)
-                            } else 0f).coerceAtLeast(segGlowBoost)
+                            val wordGlowBoost = if (!wordVisible || !isPlayingSeg) 0f else when (wordAnim) {
+                                CaptionAnimation.GLOW_PULSE ->
+                                    0.65f + 0.55f * (0.5f + 0.5f * sin(wTimeSec * 4.2f - wIdx * 0.4f))
+                                CaptionAnimation.SPARKLE_FADE ->
+                                    0.35f + 0.25f * (0.5f + 0.5f * sin(wTimeSec * 5.8f - wIdx * 0.4f))
+                                else -> 0f
+                            }
 
                             // Only apply per-word extra rotation if different from global box rotation
                             val extraWordRot = if (word.style != null) {

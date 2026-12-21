@@ -54,85 +54,19 @@ object CaptionCanvasRenderer {
         } else {
             project.globalStyle.animation ?: CaptionAnimation.NONE
         }
-        val segDur = segment.animationDurationMs.coerceIn(100L, 10_000L).toFloat()
-        val segProgress = (segElapsed.toFloat() / segDur).coerceIn(0f, 1f)
-        val segTimeSec = segElapsed / 1000f
-
-        var globalAlpha = 1f
-        var globalScale = 1f
-        var globalTranslateX = 0f
-        var globalTranslateY = 0f
-        var globalBlurAmount = 0f
-        var globalGlowBoost = 0f
-
-        when (segAnim) {
-            CaptionAnimation.POP_IN -> {
-                globalScale = popScale(segProgress)
-                globalAlpha = (segProgress * 2.8f).coerceIn(0f, 1f)
-            }
-            CaptionAnimation.SOFT_ZOOM -> {
-                val eased = 1f - (1f - segProgress).pow(4)
-                globalScale = 0.86f + 0.14f * eased
-                globalAlpha = (1f - (1f - segProgress).pow(3)).coerceIn(0f, 1f)
-            }
-            CaptionAnimation.CINEMATIC_ZOOM -> {
-                globalScale = 0.90f + 0.20f * easeOutCubic(segProgress)
-                globalAlpha = (1f - (1f - segProgress).pow(3)).coerceIn(0f, 1f)
-            }
-            CaptionAnimation.BLUR_REVEAL -> {
-                globalScale = 1.08f - 0.08f * easeOutCubic(segProgress)
-                globalAlpha = easeOutCubic(segProgress).coerceIn(0.18f, 1f)
-                globalBlurAmount = (1f - easeOutCubic(segProgress)).coerceIn(0f, 1f)
-            }
-            CaptionAnimation.FADE -> {
-                globalAlpha = easeOutCubic(segProgress)
-            }
-            CaptionAnimation.SPARKLE_FADE -> {
-                globalAlpha = (easeOutCubic(segProgress) * (0.90f + 0.10f * sin(segTimeSec * 5.2f))).coerceIn(0f, 1f)
-                globalTranslateY = (1f - easeOutCubic(segProgress)) * 22f * scaleFactor
-                globalBlurAmount = ((1f - easeOutCubic(segProgress)) * 0.45f).coerceIn(0f, 1f)
-                globalGlowBoost = 0.35f + 0.25f * (0.5f + 0.5f * sin(segTimeSec * 5.8f))
-            }
-            CaptionAnimation.SLIDE_UP -> {
-                globalAlpha = easeOutCubic(segProgress)
-                globalTranslateY = (1f - easeOutCubic(segProgress)) * 38f * scaleFactor
-            }
-            CaptionAnimation.SLIDE_LEFT -> {
-                globalAlpha = easeOutCubic(segProgress)
-                globalTranslateX = (1f - easeOutQuint(segProgress)) * 88f * scaleFactor
-            }
-            CaptionAnimation.SMOOTH_RISE -> {
-                globalAlpha = (1f - (1f - segProgress).pow(3)).coerceIn(0f, 1f)
-                globalTranslateY = (1f - easeOutQuint(segProgress)) * 44f * scaleFactor
-            }
-            CaptionAnimation.FLOAT_DRIFT -> {
-                globalAlpha = (segProgress * 2.4f).coerceIn(0f, 1f)
-                globalTranslateX = sin(segTimeSec * 1.4f) * 8f * scaleFactor
-                globalTranslateY = cos(segTimeSec * 1.85f) * 10f * scaleFactor
-            }
-            CaptionAnimation.GLOW_PULSE -> {
-                globalGlowBoost = 0.65f + 0.55f * (0.5f + 0.5f * sin(segTimeSec * 4.2f))
-            }
-            CaptionAnimation.HEARTBEAT -> {
-                val beat = ((segTimeSec * 1.65f) % 1f)
-                val thump1 = if (beat < 0.16f) sin((beat / 0.16f) * PI.toFloat()) else 0f
-                val thump2 = if (beat in 0.22f..0.38f) sin(((beat - 0.22f) / 0.16f) * PI.toFloat()) * 0.65f else 0f
-                globalScale = 1f + 0.11f * (thump1 + thump2)
-            }
-            CaptionAnimation.GLITCH_SNAP -> {
-                if (segProgress < 0.48f) {
-                    val decay = 1f - segProgress / 0.48f
-                    globalTranslateX = sin(segProgress * 74f) * 16f * scaleFactor * decay
-                    globalScale = 1f + sin(segProgress * 42f) * 0.08f * decay
-                    if (segProgress < 0.35f && sin(segProgress * 65f) > 0.55f) globalAlpha = 0.55f
-                }
-            }
-            else -> Unit
+        val segDir = if (segment.animation != CaptionAnimation.NONE) {
+            segment.animationDirection
+        } else {
+            project.globalStyle.animationDirection
         }
+        val segDur = segment.animationDurationMs.coerceIn(120L, 10_000L).toFloat()
+        val segProgress = (segElapsed.toFloat() / segDur).coerceIn(0f, 1f)
+        val wavePhase = segElapsed / 260f
 
-        val wavePhase = if (segAnim == CaptionAnimation.WAVE) {
-            ((timeMs - segment.start).coerceAtLeast(0L)) / 260f
-        } else 0f
+        val hasDistinctWordTimes = segment.words.size <= 1 ||
+            (segment.words.last().start - segment.words.first().start) >= 80L
+        val autoStaggerMs = ((segment.end - segment.start) /
+            segment.words.size.coerceAtLeast(1)).coerceIn(120L, 420L)
 
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         val measuredWords = segment.words.mapIndexed { idx, w ->
@@ -144,7 +78,9 @@ object CaptionCanvasRenderer {
             var display = w.visibleText
             if (segAnim == CaptionAnimation.TYPEWRITER) {
                 val totalChars = segment.words.sumOf { it.visibleText.length }.coerceAtLeast(1)
-                val visibleChars = (segProgress * totalChars).toInt()
+                val twSpan = (segment.end - segment.start).coerceAtLeast(200L).toFloat()
+                val twProg = (segElapsed / minOf(segDur, twSpan)).coerceIn(0f, 1f)
+                val visibleChars = (twProg * totalChars).toInt()
                 val charsBefore = segment.words.take(idx).sumOf { it.visibleText.length }
                 val allowed = (visibleChars - charsBefore).coerceIn(0, display.length)
                 display = display.substring(0, allowed)
@@ -193,11 +129,9 @@ object CaptionCanvasRenderer {
         val boxRotation = project.globalStyle.rotationDeg
 
         canvas.save()
-        // Apply global rotation around caption box center, then smooth animation transform
+        // Apply global rotation around caption box center; each word animates smoothly individually
         canvas.translate(centerX, centerY)
         canvas.rotate(boxRotation)
-        canvas.translate(globalTranslateX, globalTranslateY)
-        canvas.scale(globalScale, globalScale)
         canvas.translate(-centerX, -centerY)
 
         var baselineCursorY = centerY - totalHeight / 2f
@@ -214,59 +148,105 @@ object CaptionCanvasRenderer {
             for (mw in line) {
                 val st = mw.style
                 val wordAnim = st.animation ?: segAnim
-                val wordElapsed = (timeMs - mw.word.start).coerceAtLeast(0L)
-                val wordDur = st.animationDurationMs.coerceAtLeast(100L).toFloat()
-                val wordProgress = (wordElapsed.toFloat() / wordDur).coerceIn(0f, 1f)
-
-                var wScale = 1f
-                var wOffsetX = 0f
-                var wOffsetY = 0f
-                var wGlowBoost = globalGlowBoost
-                var wBlur = globalBlurAmount
-                val hasWordAnim = st.animation != null && st.animation != CaptionAnimation.NONE
-                val wordTimeSec = wordElapsed / 1000f
-                when {
-                    wordAnim == CaptionAnimation.WORD_BOUNCE && mw.isActive -> {
-                        wScale = 1f + 0.16f * sin(wordProgress * PI.toFloat()).coerceAtLeast(0f)
-                        wOffsetY = -8f * scaleFactor * sin(wordProgress * PI.toFloat()).coerceAtLeast(0f)
-                    }
-                    hasWordAnim && wordAnim == CaptionAnimation.POP_IN && mw.isActive -> {
-                        wScale = popScale(wordProgress)
-                    }
-                    hasWordAnim && wordAnim == CaptionAnimation.SOFT_ZOOM && mw.isActive -> {
-                        wScale = 0.82f + 0.18f * (1f - (1f - wordProgress).pow(4))
-                    }
-                    hasWordAnim && wordAnim == CaptionAnimation.CINEMATIC_ZOOM && mw.isActive -> {
-                        wScale = 0.88f + 0.22f * easeOutCubic(wordProgress)
-                    }
-                    hasWordAnim && wordAnim == CaptionAnimation.HEARTBEAT && mw.isActive -> {
-                        wScale = 1f + 0.14f * sin(wordProgress * PI.toFloat() * 2f).coerceAtLeast(0f)
-                    }
-                    hasWordAnim && wordAnim == CaptionAnimation.SLIDE_UP && mw.isActive -> {
-                        wOffsetY = (1f - easeOutCubic(wordProgress)) * 20f * scaleFactor
-                    }
-                    hasWordAnim && wordAnim == CaptionAnimation.SLIDE_LEFT && mw.isActive -> {
-                        wOffsetX = (1f - easeOutQuint(wordProgress)) * 38f * scaleFactor
-                    }
-                    hasWordAnim && wordAnim == CaptionAnimation.SMOOTH_RISE && mw.isActive -> {
-                        wOffsetY = (1f - easeOutQuint(wordProgress)) * 24f * scaleFactor
-                    }
-                    hasWordAnim && wordAnim == CaptionAnimation.FLOAT_DRIFT && mw.isActive -> {
-                        wOffsetY = sin(wordTimeSec * 2.6f) * 7f * scaleFactor
-                    }
-                    hasWordAnim && wordAnim == CaptionAnimation.GLITCH_SNAP && mw.isActive && wordProgress < 0.5f -> {
-                        wOffsetX = sin(wordProgress * 70f) * 9f * scaleFactor * (1f - wordProgress / 0.5f)
-                    }
-                    hasWordAnim && wordAnim == CaptionAnimation.BLUR_REVEAL && mw.isActive -> {
-                        wBlur = wBlur.coerceAtLeast(1f - easeOutCubic(wordProgress))
-                    }
-                    hasWordAnim && wordAnim == CaptionAnimation.GLOW_PULSE && mw.isActive -> {
-                        wGlowBoost = wGlowBoost.coerceAtLeast(0.6f + 0.55f * sin(wordProgress * PI.toFloat()).coerceAtLeast(0f))
-                    }
-                    segAnim == CaptionAnimation.WAVE || wordAnim == CaptionAnimation.WAVE -> {
-                        wOffsetY = sin((wavePhase - globalWordIdx * 0.55f).toDouble()).toFloat() * 5.5f * scaleFactor
-                    }
+                val wordDir = if (st.animation != null && st.animation != CaptionAnimation.NONE) {
+                    st.animationDirection
+                } else {
+                    segDir
                 }
+                val isRightDir = wordDir == com.example.data.model.CaptionAnimationDirection.RIGHT
+                val rawWordStart = if (hasDistinctWordTimes) {
+                    mw.word.start.coerceIn(segment.start, segment.end)
+                } else {
+                    segment.start + globalWordIdx * autoStaggerMs
+                }
+                val wordElapsed = timeMs - rawWordStart
+                val wordDur = (if (st.animation != null) st.animationDurationMs else segment.animationDurationMs)
+                    .coerceIn(120L, 10_000L).toFloat()
+                val wordVisible = wordAnim == CaptionAnimation.NONE || wordElapsed >= 0L
+                val wordProgress = if (wordAnim == CaptionAnimation.NONE) 1f else if (!wordVisible) 0f else (wordElapsed / wordDur).coerceIn(0f, 1f)
+                val wordTimeSec = wordElapsed.coerceAtLeast(0L) / 1000f
+
+                if (!wordVisible) {
+                    globalWordIdx++
+                    cursorX += mw.width + spaceBase
+                    continue
+                }
+
+                val rightGlideX = if (isRightDir && wordAnim != CaptionAnimation.NONE) {
+                    val dist = when (wordAnim) {
+                        CaptionAnimation.SLIDE_LEFT -> 74f
+                        CaptionAnimation.SMOOTH_RISE, CaptionAnimation.SLIDE_UP -> 50f
+                        CaptionAnimation.FLOAT_DRIFT -> 46f
+                        else -> 44f
+                    }
+                    -(1f - easeOutQuint(wordProgress)) * dist * scaleFactor
+                } else 0f
+
+                val wScale = when (wordAnim) {
+                    CaptionAnimation.POP_IN -> popScale(wordProgress)
+                    CaptionAnimation.WORD_BOUNCE -> 1f + 0.16f * sin(wordProgress * PI.toFloat()).coerceAtLeast(0f)
+                    CaptionAnimation.SOFT_ZOOM -> 0.82f + 0.18f * (1f - (1f - wordProgress).pow(4))
+                    CaptionAnimation.CINEMATIC_ZOOM -> 0.88f + 0.20f * easeOutCubic(wordProgress)
+                    CaptionAnimation.BLUR_REVEAL -> 1.10f - 0.10f * easeOutCubic(wordProgress)
+                    CaptionAnimation.HEARTBEAT -> {
+                        val beat = ((wordTimeSec * 1.7f) % 1f)
+                        val t1 = if (beat < 0.16f) sin((beat / 0.16f) * PI.toFloat()) else 0f
+                        val t2 = if (beat in 0.22f..0.38f) sin(((beat - 0.22f) / 0.16f) * PI.toFloat()) * 0.65f else 0f
+                        1f + 0.12f * (t1 + t2)
+                    }
+                    CaptionAnimation.GLITCH_SNAP ->
+                        if (wordProgress < 0.45f) 1f + sin(wordProgress * 42f) * 0.08f * (1f - wordProgress / 0.45f) else 1f
+                    else -> 1f
+                }
+
+                val wOffsetX = (when (wordAnim) {
+                    CaptionAnimation.SLIDE_LEFT -> if (isRightDir) 0f else (1f - easeOutQuint(wordProgress)) * 66f * scaleFactor
+                    CaptionAnimation.FLOAT_DRIFT -> {
+                        val drift = sin(wordTimeSec * 1.4f - globalWordIdx * 0.45f) * 7f * scaleFactor
+                        if (isRightDir) drift + 4f * scaleFactor * easeOutCubic(wordProgress) else drift
+                    }
+                    CaptionAnimation.GLITCH_SNAP ->
+                        if (wordProgress < 0.48f) sin(wordProgress * 74f) * 12f * scaleFactor * (1f - wordProgress / 0.48f) else 0f
+                    else -> 0f
+                }) + rightGlideX
+
+                val wOffsetY = when (wordAnim) {
+                    CaptionAnimation.WORD_BOUNCE -> -8f * scaleFactor * sin(wordProgress * PI.toFloat()).coerceAtLeast(0f)
+                    CaptionAnimation.SLIDE_UP -> (1f - easeOutCubic(wordProgress)) * 28f * scaleFactor
+                    CaptionAnimation.SMOOTH_RISE -> (1f - easeOutQuint(wordProgress)) * 32f * scaleFactor
+                    CaptionAnimation.FLOAT_DRIFT -> cos(wordTimeSec * 1.85f - globalWordIdx * 0.45f) * 8f * scaleFactor
+                    CaptionAnimation.SPARKLE_FADE -> (1f - easeOutCubic(wordProgress)) * 16f * scaleFactor
+                    CaptionAnimation.WAVE -> sin((wavePhase - globalWordIdx * 0.55f).toDouble()).toFloat() * 5.8f * scaleFactor
+                    else -> 0f
+                }
+
+                val wordAlpha = when (wordAnim) {
+                    CaptionAnimation.NONE -> 1f
+                    CaptionAnimation.POP_IN -> (wordProgress * 3.0f).coerceIn(0f, 1f)
+                    CaptionAnimation.FADE, CaptionAnimation.SLIDE_UP, CaptionAnimation.SLIDE_LEFT -> easeOutCubic(wordProgress)
+                    CaptionAnimation.SMOOTH_RISE, CaptionAnimation.SOFT_ZOOM, CaptionAnimation.CINEMATIC_ZOOM ->
+                        (1f - (1f - wordProgress).pow(3)).coerceIn(0f, 1f)
+                    CaptionAnimation.BLUR_REVEAL -> easeOutCubic(wordProgress).coerceIn(0.15f, 1f)
+                    CaptionAnimation.FLOAT_DRIFT -> (wordProgress * 2.5f).coerceIn(0f, 1f)
+                    CaptionAnimation.SPARKLE_FADE ->
+                        (easeOutCubic(wordProgress) * (0.90f + 0.10f * sin(wordTimeSec * 5.2f))).coerceIn(0f, 1f)
+                    CaptionAnimation.GLITCH_SNAP ->
+                        if (wordProgress < 0.35f && sin(wordProgress * 65f) > 0.55f) 0.52f else (wordProgress * 3.5f).coerceIn(0f, 1f)
+                    else -> easeOutCubic((wordProgress * 2.2f).coerceIn(0f, 1f))
+                }
+
+                val wBlur = when (wordAnim) {
+                    CaptionAnimation.BLUR_REVEAL -> (1f - easeOutCubic(wordProgress)).coerceIn(0f, 1f)
+                    CaptionAnimation.SPARKLE_FADE -> ((1f - easeOutCubic(wordProgress)) * 0.45f).coerceIn(0f, 1f)
+                    else -> 0f
+                }
+
+                val wGlowBoost = when (wordAnim) {
+                    CaptionAnimation.GLOW_PULSE -> 0.65f + 0.55f * (0.5f + 0.5f * sin(wordTimeSec * 4.2f - globalWordIdx * 0.4f))
+                    CaptionAnimation.SPARKLE_FADE -> 0.35f + 0.25f * (0.5f + 0.5f * sin(wordTimeSec * 5.8f - globalWordIdx * 0.4f))
+                    else -> 0f
+                }
+
                 globalWordIdx++
 
                 val extraWordRot = if (mw.word.style != null) {
@@ -299,7 +279,7 @@ object CaptionCanvasRenderer {
                 if (!st.boxColor.isNullOrBlank()) {
                     val boxPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                         style = Paint.Style.FILL
-                        color = applyAlpha(parseHexColorInt(st.boxColor, Color.BLACK), globalAlpha)
+                        color = applyAlpha(parseHexColorInt(st.boxColor, Color.BLACK), wordAlpha)
                     }
                     canvas.drawRoundRect(rect, radius, radius, boxPaint)
                 }
@@ -311,7 +291,7 @@ object CaptionCanvasRenderer {
                         strokeWidth = st.boxBorderWidth * scaleFactor * 0.9f
                         color = applyAlpha(
                             parseHexColorInt(st.boxBorderColor ?: st.outlineColor, Color.WHITE),
-                            globalAlpha
+                            wordAlpha
                         )
                     }
                     canvas.drawRoundRect(rect, radius, radius, borderPaint)
@@ -330,7 +310,7 @@ object CaptionCanvasRenderer {
                         typeface = tf
                         textSize = mw.textSizePx
                         style = Paint.Style.FILL
-                        color = applyAlpha(glowRgb, globalAlpha * (0.72f * strength).coerceAtMost(0.95f))
+                        color = applyAlpha(glowRgb, wordAlpha * (0.72f * strength).coerceAtMost(0.95f))
                         setShadowLayer(22f * strength * scaleFactor, 0f, 0f, color)
                     }
                     canvas.drawText(mw.text, drawX, drawY, outerGlow)
@@ -339,7 +319,7 @@ object CaptionCanvasRenderer {
                         typeface = tf
                         textSize = mw.textSizePx
                         style = Paint.Style.FILL
-                        color = applyAlpha(glowRgb, globalAlpha * (0.55f * strength).coerceAtMost(0.85f))
+                        color = applyAlpha(glowRgb, wordAlpha * (0.55f * strength).coerceAtMost(0.85f))
                         setShadowLayer(10f * strength * scaleFactor, 0f, 0f, color)
                     }
                     canvas.drawText(mw.text, drawX, drawY, innerGlow)
@@ -352,7 +332,7 @@ object CaptionCanvasRenderer {
                         typeface = tf
                         textSize = mw.textSizePx
                         style = Paint.Style.FILL
-                        color = applyAlpha(blurRgb, globalAlpha * (wBlur * 0.45f).coerceAtMost(0.45f))
+                        color = applyAlpha(blurRgb, wordAlpha * (wBlur * 0.45f).coerceAtMost(0.45f))
                         setShadowLayer(wBlur * 22f * scaleFactor, 0f, 0f, color)
                     }
                     canvas.drawText(mw.text, drawX, drawY, blurPaint)
@@ -367,13 +347,13 @@ object CaptionCanvasRenderer {
                         strokeJoin = Paint.Join.ROUND
                         strokeCap = Paint.Cap.ROUND
                         strokeWidth = st.outlineWidth * scaleFactor * 1.4f
-                        color = applyAlpha(parseHexColorInt(st.outlineColor, Color.BLACK), globalAlpha)
+                        color = applyAlpha(parseHexColorInt(st.outlineColor, Color.BLACK), wordAlpha)
                         if (st.shadow) {
                             setShadowLayer(
                                 4f * scaleFactor,
                                 0f,
                                 2f * scaleFactor,
-                                applyAlpha(Color.BLACK, globalAlpha * 0.75f)
+                                applyAlpha(Color.BLACK, wordAlpha * 0.75f)
                             )
                         }
                     }
@@ -392,8 +372,8 @@ object CaptionCanvasRenderer {
                             .coerceAtLeast(1f)
                         val dx = cos(rad).toFloat() * halfDiag
                         val dy = sin(rad).toFloat() * halfDiag
-                        val c1 = applyAlpha(parseHexColorInt(st.gradientStart, Color.WHITE), globalAlpha)
-                        val c2 = applyAlpha(parseHexColorInt(st.gradientEnd, Color.YELLOW), globalAlpha)
+                        val c1 = applyAlpha(parseHexColorInt(st.gradientStart, Color.WHITE), wordAlpha)
+                        val c2 = applyAlpha(parseHexColorInt(st.gradientEnd, Color.YELLOW), wordAlpha)
                         shader = LinearGradient(
                             wordCenterX - dx,
                             wordCenterY - dy,
@@ -404,14 +384,14 @@ object CaptionCanvasRenderer {
                             Shader.TileMode.CLAMP
                         )
                     } else {
-                        color = applyAlpha(parseHexColorInt(st.textColor, Color.WHITE), globalAlpha)
+                        color = applyAlpha(parseHexColorInt(st.textColor, Color.WHITE), wordAlpha)
                     }
                     if (st.shadow && st.outlineWidth <= 0.1f) {
                         setShadowLayer(
                             5f * scaleFactor,
                             0f,
                             2f * scaleFactor,
-                            applyAlpha(Color.BLACK, globalAlpha * 0.75f)
+                            applyAlpha(Color.BLACK, wordAlpha * 0.75f)
                         )
                     }
                 }

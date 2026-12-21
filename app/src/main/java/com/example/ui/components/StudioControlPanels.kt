@@ -826,11 +826,14 @@ private fun ColorMiniSwatchButton(
 @Composable
 fun StudioMotionTab(
     currentAnimation: CaptionAnimation,
+    currentDirection: com.example.data.model.CaptionAnimationDirection = com.example.data.model.CaptionAnimationDirection.DEFAULT,
     durationMs: Long,
-    onSelectAnimation: (CaptionAnimation, Long) -> Unit,
+    onSelectAnimation: (CaptionAnimation, Long, com.example.data.model.CaptionAnimationDirection) -> Unit,
     onPreviewAnimation: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val isRightMode = currentDirection == com.example.data.model.CaptionAnimationDirection.RIGHT
+
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -844,8 +847,12 @@ fun StudioMotionTab(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Column {
-                Text("Smooth base animation", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = CapTextPrimary)
-                Text("Applies smoothly in preview & exported MP4", fontSize = 11.sp, color = CapTextTimestamp)
+                Text("Word-by-word motion", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = CapTextPrimary)
+                Text(
+                    if (isRightMode) "Every animation flows smooth → right" else "Silky smooth word-by-word reveal",
+                    fontSize = 11.sp,
+                    color = if (isRightMode) CapAccentCyan else CapTextTimestamp
+                )
             }
             Row(
                 modifier = Modifier
@@ -862,6 +869,44 @@ fun StudioMotionTab(
             }
         }
 
+        // ---- Direction Mode Toggle: Classic | Right → (applies to every animation!) ----
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(CapBackground)
+                .border(1.dp, CapDivider, RoundedCornerShape(12.dp))
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            com.example.data.model.CaptionAnimationDirection.entries.forEach { dir ->
+                val selected = currentDirection == dir
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(if (selected) CapSelectionYellow else Color.Transparent)
+                        .clickable { onSelectAnimation(currentAnimation, durationMs, dir) }
+                        .padding(vertical = 8.dp, horizontal = 8.dp)
+                        .testTag("motion_dir_${dir.name.lowercase()}"),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        text = dir.displayName,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (selected) CapBackground else CapTextPrimary
+                    )
+                    Text(
+                        text = dir.subtitle,
+                        fontSize = 9.sp,
+                        color = if (selected) CapBackground.copy(alpha = 0.78f) else CapTextTimestamp,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+
         FlowRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -870,6 +915,11 @@ fun StudioMotionTab(
         ) {
             CaptionAnimation.entries.forEach { anim ->
                 val selected = currentAnimation == anim
+                val cardTitle = if (isRightMode && anim != CaptionAnimation.NONE) {
+                    "${anim.displayName} →"
+                } else {
+                    anim.displayName
+                }
                 Column(
                     modifier = Modifier
                         .weight(1f)
@@ -880,20 +930,21 @@ fun StudioMotionTab(
                             color = if (selected) CapAccentCyan else CapDivider,
                             shape = RoundedCornerShape(12.dp)
                         )
-                        .clickable { onSelectAnimation(anim, durationMs) }
+                        .clickable { onSelectAnimation(anim, durationMs, currentDirection) }
                         .padding(horizontal = 8.dp, vertical = 10.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     Text(
-                        anim.displayName,
-                        fontSize = 12.sp,
+                        cardTitle,
+                        fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = if (selected) CapAccentCyan else CapTextPrimary,
-                        maxLines = 1
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        anim.subtitle,
+                        if (isRightMode && anim != CaptionAnimation.NONE) "Word → right glide" else anim.subtitle,
                         fontSize = 9.sp,
                         color = CapTextTimestamp,
                         maxLines = 1,
@@ -935,7 +986,7 @@ fun StudioMotionTab(
             }
             Slider(
                 value = durationMs.toFloat().coerceIn(150f, 10000f),
-                onValueChange = { onSelectAnimation(currentAnimation, it.toLong()) },
+                onValueChange = { onSelectAnimation(currentAnimation, it.toLong(), currentDirection) },
                 valueRange = 150f..10000f,
                 colors = SliderDefaults.colors(thumbColor = CapAccentCyan, activeTrackColor = CapAccentCyan),
                 modifier = Modifier.testTag("motion_duration_slider")
@@ -952,7 +1003,7 @@ fun StudioMotionTab(
                             .clip(RoundedCornerShape(8.dp))
                             .background(if (active) CapAccentCyan else CapBackground)
                             .border(1.dp, if (active) CapAccentCyan else CapDivider, RoundedCornerShape(8.dp))
-                            .clickable { onSelectAnimation(currentAnimation, ms) }
+                            .clickable { onSelectAnimation(currentAnimation, ms, currentDirection) }
                             .padding(vertical = 6.dp),
                         contentAlignment = Alignment.Center
                     ) {

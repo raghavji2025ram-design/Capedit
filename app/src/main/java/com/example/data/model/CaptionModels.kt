@@ -44,6 +44,11 @@ enum class CaptionAnimation(val displayName: String, val subtitle: String = "") 
     SPARKLE_FADE("Dream Fade", "Ethereal lofi fade")
 }
 
+enum class CaptionAnimationDirection(val displayName: String, val subtitle: String) {
+    DEFAULT("Classic", "Smooth word-by-word"),
+    RIGHT("Right →", "Flow word-by-word right")
+}
+
 enum class CaptionPosition(val displayName: String, val offsetY: Float) {
     TOP("Top", -0.32f),
     MIDDLE("Middle", 0.0f),
@@ -86,7 +91,8 @@ data class Style(
     val rotationDeg: Float = 0f,
     val rotationLocked: Boolean = false,
     val animation: CaptionAnimation? = null,
-    val animationDurationMs: Long = 380L
+    val animationDurationMs: Long = 380L,
+    val animationDirection: CaptionAnimationDirection = CaptionAnimationDirection.DEFAULT
 ) {
     val hasGradient: Boolean
         get() = !gradientStart.isNullOrBlank() && !gradientEnd.isNullOrBlank()
@@ -112,7 +118,8 @@ data class Segment(
     val end: Long,
     val words: List<Word>,
     val animation: CaptionAnimation = CaptionAnimation.NONE,
-    val animationDurationMs: Long = 320L
+    val animationDurationMs: Long = 320L,
+    val animationDirection: CaptionAnimationDirection = CaptionAnimationDirection.DEFAULT
 )
 
 data class Project(

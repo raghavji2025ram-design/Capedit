@@ -1060,12 +1060,24 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
         _toastMessage.value = "Fixed timing across ${resegmented.size} segments"
     }
 
-    fun applyAnimationToAllSegments(animation: CaptionAnimation, durationMs: Long) {
+    fun applyAnimationToAllSegments(
+        animation: CaptionAnimation,
+        durationMs: Long,
+        direction: com.example.data.model.CaptionAnimationDirection = com.example.data.model.CaptionAnimationDirection.DEFAULT
+    ) {
         pushSnapshotAndApply { project ->
             project.copy(
-                globalStyle = project.globalStyle.copy(animation = animation, animationDurationMs = durationMs),
+                globalStyle = project.globalStyle.copy(
+                    animation = animation,
+                    animationDurationMs = durationMs,
+                    animationDirection = direction
+                ),
                 segments = project.segments.map {
-                    it.copy(animation = animation, animationDurationMs = durationMs)
+                    it.copy(
+                        animation = animation,
+                        animationDurationMs = durationMs,
+                        animationDirection = direction
+                    )
                 }
             )
         }

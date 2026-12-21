@@ -73,6 +73,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.CaptionAnimation
+import com.example.data.model.CaptionAnimationDirection
 import com.example.data.model.CaptionLanguage
 import com.example.data.model.CaptionPacing
 import com.example.data.model.CaptionPosition
@@ -172,7 +173,7 @@ fun EditorScreen(
     onSetGlobalRotationImmediate: (Float) -> Unit,
     onToggleRotationLock: () -> Unit,
     onResetRotation: () -> Unit,
-    onApplyAnimationAll: (CaptionAnimation, Long) -> Unit,
+    onApplyAnimationAll: (CaptionAnimation, Long, CaptionAnimationDirection) -> Unit,
     onImportSrt: () -> Unit,
     onAutoHighlight: () -> Unit,
     onRebalanceSegments: () -> Unit,
@@ -678,9 +679,10 @@ fun EditorScreen(
 
                     StudioTab.MOTION -> StudioMotionTab(
                         currentAnimation = project.globalStyle.animation ?: CaptionAnimation.NONE,
+                        currentDirection = project.globalStyle.animationDirection,
                         durationMs = project.globalStyle.animationDurationMs,
-                        onSelectAnimation = { anim, dur ->
-                            onApplyAnimationAll(anim, dur)
+                        onSelectAnimation = { anim, dur, dir ->
+                            onApplyAnimationAll(anim, dur, dir)
                         },
                         onPreviewAnimation = {
                             val start = selectedSegment?.start ?: project.segments.firstOrNull()?.start ?: 0L

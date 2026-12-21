@@ -103,6 +103,7 @@ import kotlin.math.roundToInt
 
 enum class StudioTab(val label: String) {
     CAPTIONS("Captions"),
+    HIGHLIGHT("Highlight"),
     STYLE("Style"),
     MOTION("Motion"),
     ROTATE("Rotate")
@@ -126,6 +127,8 @@ fun StudioCaptionsTab(
     onAdjustSegmentTiming: (Segment) -> Unit,
     onDeleteSegment: (Segment) -> Unit,
     onWordClick: (Word) -> Unit,
+    onToggleWordSelection: (Word) -> Unit = onWordClick,
+    onOpenHighlightTab: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val listState = rememberLazyListState()
@@ -147,6 +150,7 @@ fun StudioCaptionsTab(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             QuickStudioPill(Icons.Outlined.Add, "Add cue", CapSelectionYellow, onAddSegment, "add_cue_button")
+            QuickStudioPill(Icons.Rounded.AutoFixHigh, "Highlight", CapAccentCyan, onOpenHighlightTab, "open_highlight_tab_button")
             QuickStudioPill(Icons.Outlined.Subtitles, "Import SRT", CapAccentCyan, onImportSrt, "import_srt_editor_button")
             QuickStudioPill(Icons.Outlined.Schedule, "Fix timing", CapTextPrimary, onFixTimecodes, "fix_timing_button")
             QuickStudioPill(Icons.Outlined.AutoAwesome, "Auto AI", CapTextPrimary, onOpenRetranscribe, "retranscribe_button")
@@ -271,30 +275,76 @@ fun StudioCaptionsTab(
                         }
 
                         if (isSelected) {
-                            // Expanded word chips for word-level highlighting
+                            // Expanded word chips: tap toggles multi-word highlight selection cleanly
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = if (selectedWordIds.isEmpty()) "Tap words to highlight" else "${selectedWordIds.size} word(s) selected",
+                                    fontSize = 10.sp,
+                                    color = CapSelectionYellow
+                                )
+                                Text(
+                                    text = "Edit Highlight →",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = CapBackground,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .background(CapAccentCyan)
+                                        .clickable(onClick = onOpenHighlightTab)
+                                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
                             FlowRow(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 seg.words.forEach { w ->
                                     val wordSelected = w.id in selectedWordIds
+                                    val hasHighlight = w.style != null || !w.displayText.isNullOrBlank()
                                     val isPlayingWord = isActive && playbackMs in w.start..w.end
-                                    Text(
-                                        text = w.visibleText,
-                                        fontSize = 13.sp,
-                                        fontWeight = if (isPlayingWord) FontWeight.Bold else FontWeight.Medium,
-                                        color = CapTextPrimary,
+                                    Row(
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(8.dp))
-                                            .background(if (isPlayingWord) Color(0xFF33445F) else CapChip)
+                                            .background(
+                                                when {
+                                                    wordSelected -> CapSelectionYellow.copy(alpha = 0.22f)
+                                                    isPlayingWord -> Color(0xFF33445F)
+                                                    else -> CapChip
+                                                }
+                                            )
                                             .border(
-                                                1.dp,
-                                                if (wordSelected) CapSelectionYellow else Color.Transparent,
+                                                if (wordSelected) 1.3.dp else 1.dp,
+                                                when {
+                                                    wordSelected -> CapSelectionYellow
+                                                    hasHighlight -> CapAccentCyan
+                                                    else -> Color.Transparent
+                                                },
                                                 RoundedCornerShape(8.dp)
                                             )
-                                            .clickable { onWordClick(w) }
-                                            .padding(horizontal = 9.dp, vertical = 5.dp)
-                                    )
+                                            .clickable { onToggleWordSelection(w) }
+                                            .padding(horizontal = 9.dp, vertical = 5.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        if (hasHighlight) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(5.dp)
+                                                    .clip(CircleShape)
+                                                    .background(CapAccentCyan)
+                                            )
+                                        }
+                                        Text(
+                                            text = w.visibleText,
+                                            fontSize = 13.sp,
+                                            fontWeight = if (isPlayingWord || wordSelected) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (wordSelected) CapSelectionYellow else CapTextPrimary
+                                        )
+                                    }
                                 }
                             }
                         } else {

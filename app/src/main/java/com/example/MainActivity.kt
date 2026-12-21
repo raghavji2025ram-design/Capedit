@@ -215,6 +215,12 @@ class MainActivity : ComponentActivity() {
                                 onUndo = viewModel::undo,
                                 onRedo = viewModel::redo,
                                 onWordTapped = viewModel::onWordTapped,
+                                onToggleWordSelection = viewModel::toggleWordSelection,
+                                onClearSelection = viewModel::clearSelection,
+                                onUpdateDisplayTextOverride = { text ->
+                                    viewModel.updateWordDisplayTextOverride(selectedWordIds, text)
+                                },
+                                onClearHighlightForSelected = viewModel::clearHighlightForSelectedWords,
                                 onSelectSegment = viewModel::selectSegment,
                                 onTrimSegmentStart = viewModel::beginSegmentTrim,
                                 onUpdateSegmentTiming = viewModel::updateSegmentTimingLive,

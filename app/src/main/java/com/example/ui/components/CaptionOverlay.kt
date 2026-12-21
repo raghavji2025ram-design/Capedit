@@ -118,20 +118,26 @@ fun CaptionOverlay(
             .then(
                 if (showBoundingBox) {
                     Modifier.pointerInput(project.id) {
+                        var rawDragX = 0f
+                        var rawDragY = 0f
                         detectDragGestures(
                             onDragStart = {
                                 isDraggingBox = true
+                                rawDragX = latestOffsetX
+                                rawDragY = latestOffsetY
                                 latestOnDragStart()
                             },
                             onDragEnd = { isDraggingBox = false },
                             onDragCancel = { isDraggingBox = false },
                             onDrag = { change, dragAmount ->
                                 change.consume()
-                                val rawNx = latestOffsetX + dragAmount.x / (size.width.toFloat().coerceAtLeast(1f))
-                                val rawNy = latestOffsetY + dragAmount.y / (size.height.toFloat().coerceAtLeast(1f))
-                                val snappedX = if (abs(rawNx) < 0.018f) 0f else rawNx
-                                val snappedY = if (abs(rawNy) < 0.018f) 0f else rawNy
-                                latestOnDragOffset(snappedX, snappedY)
+                                val w = size.width.toFloat().coerceAtLeast(1f)
+                                val h = size.height.toFloat().coerceAtLeast(1f)
+                                rawDragX = (rawDragX + dragAmount.x / w).coerceIn(-0.44f, 0.44f)
+                                rawDragY = (rawDragY + dragAmount.y / h).coerceIn(-0.46f, 0.46f)
+                                val outX = if (abs(rawDragX) < 0.012f) 0f else rawDragX
+                                val outY = if (abs(rawDragY) < 0.012f) 0f else rawDragY
+                                latestOnDragOffset(outX, outY)
                             }
                         )
                     }
@@ -141,8 +147,6 @@ fun CaptionOverlay(
         val containerMaxWidth = maxWidth
         val boxW = with(density) { containerMaxWidth.toPx() }
         val boxH = with(density) { maxHeight.toPx() }
-        val latestBoxW by rememberUpdatedState(boxW)
-        val latestBoxH by rememberUpdatedState(boxH)
 
         // Subtle alignment guide lines when dragging, rotating, or snapped near center/cardinal angles
         if (showBoundingBox && (isDraggingBox || isRotating || (abs(boxRotationDeg) > 0.1f && isSnappedCardinal))) {
@@ -229,24 +233,6 @@ fun CaptionOverlay(
                 .graphicsLayer {
                     rotationZ = boxRotationDeg
                 }
-                .pointerInput(project.id) {
-                    detectDragGestures(
-                        onDragStart = {
-                            isDraggingBox = true
-                            latestOnDragStart()
-                        },
-                        onDragEnd = { isDraggingBox = false },
-                        onDragCancel = { isDraggingBox = false },
-                        onDrag = { change, dragAmount ->
-                            change.consume()
-                            val rawNx = latestOffsetX + dragAmount.x / latestBoxW.coerceAtLeast(1f)
-                            val rawNy = latestOffsetY + dragAmount.y / latestBoxH.coerceAtLeast(1f)
-                            val snappedX = if (abs(rawNx) < 0.018f) 0f else rawNx
-                            val snappedY = if (abs(rawNy) < 0.018f) 0f else rawNy
-                            latestOnDragOffset(snappedX, snappedY)
-                        }
-                    )
-                }
         ) {
             // Main caption box with border & smooth base motion
             Box(
@@ -300,20 +286,38 @@ fun CaptionOverlay(
                             val wDur = st.animationDurationMs.coerceAtLeast(100L).toFloat()
                             val wp = (wElapsed / wDur).coerceIn(0f, 1f)
 
+                            val hasWordAnim = st.animation != null && st.animation != CaptionAnimation.NONE
                             val wScale = when {
                                 wordAnim == CaptionAnimation.WORD_BOUNCE && isActiveWord ->
-                                    1f + 0.14f * sin(wp * PI.toFloat()).coerceAtLeast(0f)
-                                st.animation == CaptionAnimation.POP_IN && isActiveWord ->
-                                    if (wp < 0.58f) 0.6f + (wp / 0.58f) * 0.48f else 1.08f - ((wp - 0.58f) / 0.42f) * 0.08f
+                                    1f + 0.16f * sin(wp * PI.toFloat()).coerceAtLeast(0f)
+                                hasWordAnim && wordAnim == CaptionAnimation.POP_IN && isActiveWord ->
+                                    if (wp < 0.58f) 0.58f + (wp / 0.58f) * 0.52f else 1.10f - ((wp - 0.58f) / 0.42f) * 0.10f
+                                hasWordAnim && wordAnim == CaptionAnimation.SOFT_ZOOM && isActiveWord ->
+                                    0.82f + 0.18f * (1f - (1f - wp).pow(4))
                                 else -> 1f
                             }
 
                             val wShiftY = when {
                                 wordAnim == CaptionAnimation.WORD_BOUNCE && isActiveWord ->
-                                    -6f * previewScale * sin(wp * PI.toFloat()).coerceAtLeast(0f)
-                                segAnim == CaptionAnimation.WAVE && playbackMs in activeSegment.start..activeSegment.end ->
+                                    -7f * previewScale * sin(wp * PI.toFloat()).coerceAtLeast(0f)
+                                hasWordAnim && wordAnim == CaptionAnimation.SLIDE_UP && isActiveWord ->
+                                    (1f - easeOutCubic(wp)) * 18f * previewScale
+                                hasWordAnim && wordAnim == CaptionAnimation.SMOOTH_RISE && isActiveWord ->
+                                    (1f - easeOutQuint(wp)) * 22f * previewScale
+                                (segAnim == CaptionAnimation.WAVE || wordAnim == CaptionAnimation.WAVE) &&
+                                    playbackMs in activeSegment.start..activeSegment.end ->
                                     sin((wavePhase - wIdx * 0.55f).toDouble()).toFloat() * 4.5f * previewScale
                                 else -> 0f
+                            }
+
+                            val wAlpha = when {
+                                hasWordAnim && wordAnim == CaptionAnimation.FADE && isActiveWord ->
+                                    easeOutCubic(wp).coerceIn(0.15f, 1f)
+                                hasWordAnim && wordAnim == CaptionAnimation.SMOOTH_RISE && isActiveWord ->
+                                    (1f - (1f - wp).pow(3)).coerceIn(0.25f, 1f)
+                                hasWordAnim && wordAnim == CaptionAnimation.SOFT_ZOOM && isActiveWord ->
+                                    (1f - (1f - wp).pow(3)).coerceIn(0.25f, 1f)
+                                else -> 1f
                             }
 
                             // Only apply per-word extra rotation if different from global box rotation
@@ -329,6 +333,7 @@ fun CaptionOverlay(
                                     scaleX = wScale
                                     scaleY = wScale
                                     translationY = wShiftY
+                                    alpha = wAlpha
                                     rotationZ = extraWordRot
                                 }
                             )
@@ -343,7 +348,10 @@ fun CaptionOverlay(
                 Row(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
-                        .offset(y = (-24).dp)
+                        .offset(y = (-26).dp)
+                        .graphicsLayer {
+                            rotationZ = -boxRotationDeg
+                        }
                         .clip(RoundedCornerShape(50))
                         .background(badgeBg)
                         .clickable { onToggleRotationLock() }
@@ -369,7 +377,7 @@ fun CaptionOverlay(
                 }
             }
 
-            // Corner Rotate Handle (bottom-end) — wider thumb hit area, disabled cleanly when locked
+            // Corner Rotate Handle (bottom-end) — un-rotated delta + raw accumulator to prevent snap-sticking
             if (showBoundingBox) {
                 Box(
                     modifier = Modifier
@@ -377,10 +385,12 @@ fun CaptionOverlay(
                         .offset(x = 18.dp, y = 18.dp)
                         .size(36.dp)
                         .pointerInput(project.id) {
+                            var rawRotation = 0f
                             detectDragGestures(
                                 onDragStart = {
                                     if (!latestLocked) {
                                         isRotating = true
+                                        rawRotation = latestRotation
                                         latestOnRotateStart()
                                     }
                                 },
@@ -389,8 +399,13 @@ fun CaptionOverlay(
                                 onDrag = { change, dragAmount ->
                                     if (!latestLocked) {
                                         change.consume()
-                                        val deltaDeg = (dragAmount.x + dragAmount.y) * 0.45f
-                                        val (snapped, _) = snapRotationAngle(latestRotation + deltaDeg, thresholdDeg = 3.5f)
+                                        val rad = Math.toRadians(rawRotation.toDouble())
+                                        val cosA = cos(rad).toFloat()
+                                        val sinA = sin(rad).toFloat()
+                                        val screenDx = dragAmount.x * cosA - dragAmount.y * sinA
+                                        val screenDy = dragAmount.x * sinA + dragAmount.y * cosA
+                                        rawRotation += (screenDx - screenDy) * 0.45f
+                                        val (snapped, _) = snapRotationAngle(rawRotation, thresholdDeg = 3.0f)
                                         latestOnRotateChange(snapped)
                                     }
                                 }
@@ -401,6 +416,7 @@ fun CaptionOverlay(
                     Box(
                         modifier = Modifier
                             .size(24.dp)
+                            .graphicsLayer { rotationZ = -boxRotationDeg }
                             .clip(CircleShape)
                             .background(if (isLocked) CapAccentCyan else CapSelectionYellow)
                             .border(1.5.dp, CapBackground, CircleShape),

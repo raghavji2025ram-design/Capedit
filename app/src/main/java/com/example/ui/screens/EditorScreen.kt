@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,10 +32,15 @@ import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.outlined.Animation
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Subtitles
+import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CloseFullscreen
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.OpenInFull
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RotateRight
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
@@ -60,6 +66,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -87,6 +94,7 @@ import com.example.ui.components.ColorTarget
 import com.example.ui.components.ExportSheet
 import com.example.ui.components.EyedropperOverlay
 import com.example.ui.components.StudioCaptionsTab
+import com.example.ui.components.StudioHighlightTab
 import com.example.ui.components.StudioMotionTab
 import com.example.ui.components.StudioRotateTab
 import com.example.ui.components.StudioStyleTab
@@ -141,6 +149,10 @@ fun EditorScreen(
     onUndo: () -> Unit,
     onRedo: () -> Unit,
     onWordTapped: (Word) -> Unit,
+    onToggleWordSelection: (Word) -> Unit = onWordTapped,
+    onClearSelection: () -> Unit = {},
+    onUpdateDisplayTextOverride: (String?) -> Unit = {},
+    onClearHighlightForSelected: () -> Unit = {},
     onSelectSegment: (Segment) -> Unit,
     onTrimSegmentStart: (String) -> Unit,
     onUpdateSegmentTiming: (String, Long, Long) -> Unit,
@@ -176,6 +188,8 @@ fun EditorScreen(
     onShareExport: (ExportResult) -> Unit
 ) {
     var activeTab by remember { mutableStateOf(StudioTab.CAPTIONS) }
+    var previewWeight by remember { mutableFloatStateOf(0.46f) } // draggable split 0.34f..0.76f
+    var isTimelineCollapsed by remember { mutableStateOf(false) }
     var applyStyleToSelectedOnly by remember { mutableStateOf(false) }
     var showExportSheet by remember { mutableStateOf(false) }
     var activeColorPicker by remember { mutableStateOf<ActiveColorPickerState?>(null) }
@@ -321,12 +335,17 @@ fun EditorScreen(
         }
 
         // ---- CENTERED VIDEO PREVIEW STAGE ----
+        val effectivePreviewWeight = when {
+            isFullscreen -> 1f
+            isTimelineCollapsed -> (previewWeight + 0.14f).coerceIn(0.62f, 0.78f)
+            else -> previewWeight.coerceIn(0.34f, 0.72f)
+        }
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(if (isFullscreen) 1f else 0.42f)
+                .weight(effectivePreviewWeight)
                 .background(Color(0xFF05070B))
-                .padding(vertical = 6.dp),
+                .padding(vertical = 4.dp),
             contentAlignment = Alignment.Center
         ) {
             Box(
@@ -410,28 +429,126 @@ fun EditorScreen(
             }
         }
 
-        // ---- INTERACTIVE MULTI-TRACK TIMELINE ----
-        CaptionTimeline(
-            segments = project.segments,
-            durationMs = project.durationMs,
-            playbackMs = playbackMs,
-            isPlaying = isPlaying,
-            selectedSegmentId = selectedSegment?.id,
-            onTogglePlayPause = onTogglePlayPause,
-            onSeekTo = onSeekTo,
-            onSelectSegment = onSelectSegment,
-            onTrimSegmentStart = onTrimSegmentStart,
-            onUpdateSegmentTiming = onUpdateSegmentTiming,
-            onMoveSegmentStart = onTrimSegmentStart,
-            onMoveSegment = onMoveSegment
-        )
+        // ---- DRAGGABLE RESIZE SLIDER HANDLE (Slide down to enlarge video & hide timeline) ----
+        if (!isFullscreen) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(28.dp)
+                    .background(CapSheet)
+                    .pointerInput(isTimelineCollapsed) {
+                        detectVerticalDragGestures { change, dragAmount ->
+                            change.consume()
+                            val delta = dragAmount / 650f
+                            val next = (previewWeight + delta).coerceIn(0.34f, 0.74f)
+                            previewWeight = next
+                            if (dragAmount > 14f && next >= 0.64f) {
+                                isTimelineCollapsed = true
+                            } else if (dragAmount < -14f && isTimelineCollapsed) {
+                                isTimelineCollapsed = false
+                            }
+                        }
+                    }
+                    .padding(horizontal = 12.dp)
+                    .testTag("preview_resize_handle"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                // Quick compact Play/Pause when timeline is hidden
+                if (isTimelineCollapsed) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.clickable { onTogglePlayPause() }
+                    ) {
+                        Icon(
+                            imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            contentDescription = if (isPlaying) "Pause" else "Play",
+                            tint = CapSelectionYellow,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = formatTimestampDetailed(playbackMs),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = CapSelectionYellow
+                        )
+                    }
+                } else {
+                    Spacer(Modifier.width(56.dp))
+                }
+
+                // Center pill grab bar
+                Box(
+                    modifier = Modifier
+                        .width(44.dp)
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(if (isTimelineCollapsed) CapSelectionYellow else CapDivider)
+                )
+
+                // Quick one-tap collapse / expand timeline button
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(CapBackground)
+                        .border(0.5.dp, CapDivider, RoundedCornerShape(50))
+                        .clickable {
+                            isTimelineCollapsed = !isTimelineCollapsed
+                            if (!isTimelineCollapsed && previewWeight > 0.54f) {
+                                previewWeight = 0.46f
+                            }
+                        }
+                        .padding(horizontal = 8.dp, vertical = 2.dp)
+                        .testTag("toggle_timeline_button"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = if (isTimelineCollapsed) "Timeline" else "Hide",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (isTimelineCollapsed) CapSelectionYellow else CapTextSecondary
+                    )
+                    Icon(
+                        imageVector = if (isTimelineCollapsed) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                        contentDescription = if (isTimelineCollapsed) "Show timeline" else "Hide timeline",
+                        tint = if (isTimelineCollapsed) CapSelectionYellow else CapTextSecondary,
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
+            }
+        }
+
+        // ---- INTERACTIVE MULTI-TRACK TIMELINE (Hidden when collapsed or dragged down) ----
+        if (!isTimelineCollapsed || isFullscreen) {
+            CaptionTimeline(
+                segments = project.segments,
+                durationMs = project.durationMs,
+                playbackMs = playbackMs,
+                isPlaying = isPlaying,
+                selectedSegmentId = selectedSegment?.id,
+                onTogglePlayPause = onTogglePlayPause,
+                onSeekTo = onSeekTo,
+                onSelectSegment = onSelectSegment,
+                onTrimSegmentStart = onTrimSegmentStart,
+                onUpdateSegmentTiming = onUpdateSegmentTiming,
+                onMoveSegmentStart = onTrimSegmentStart,
+                onMoveSegment = onMoveSegment
+            )
+        }
 
         // ---- TABBED STUDIO CONTROL DECK ----
         if (!isFullscreen) {
+            val deckWeight = if (isTimelineCollapsed) {
+                (1f - effectivePreviewWeight).coerceIn(0.24f, 0.38f)
+            } else {
+                (1f - effectivePreviewWeight).coerceIn(0.28f, 0.66f)
+            }
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(0.50f)
+                    .weight(deckWeight)
                     .background(CapSheet)
             ) {
                 when (activeTab) {
@@ -453,7 +570,58 @@ fun EditorScreen(
                         onEditSegment = { editingSegmentDialog = it },
                         onAdjustSegmentTiming = { timingSegmentDialog = it },
                         onDeleteSegment = { onDeleteSegment(it.id) },
-                        onWordClick = onWordTapped
+                        onWordClick = onWordTapped,
+                        onToggleWordSelection = onToggleWordSelection,
+                        onOpenHighlightTab = { activeTab = StudioTab.HIGHLIGHT }
+                    )
+
+                    StudioTab.HIGHLIGHT -> StudioHighlightTab(
+                        project = project,
+                        playbackMs = playbackMs,
+                        selectedWordIds = selectedWordIds,
+                        fonts = fonts,
+                        onSelectSegment = onSelectSegment,
+                        onSeekTo = onSeekTo,
+                        onToggleWord = onToggleWordSelection,
+                        onSelectAllInSegment = onSelectSegment,
+                        onClearSelection = onClearSelection,
+                        onApplyStyleToSelected = onApplyStyleToSelected,
+                        onUpdateDisplayTextOverride = onUpdateDisplayTextOverride,
+                        onClearHighlightForSelected = onClearHighlightForSelected,
+                        onImportFont = onUploadFont,
+                        onOpenColorPicker = { target, st ->
+                            activeColorPicker = ActiveColorPickerState(
+                                target = target,
+                                isGlow = false,
+                                isSelectedOnly = true,
+                                initialHex = when (target) {
+                                    ColorTarget.TEXT -> st.gradientStart ?: st.textColor
+                                    ColorTarget.OUTLINE -> st.outlineColor
+                                    ColorTarget.BOX -> st.boxColor ?: "#B8000000"
+                                    ColorTarget.BOX_BORDER -> st.boxBorderColor ?: "#FFFFC233"
+                                },
+                                gradientStart = if (target == ColorTarget.TEXT) st.gradientStart else null,
+                                gradientEnd = if (target == ColorTarget.TEXT) st.gradientEnd else null,
+                                gradientAngle = st.gradientAngle
+                            )
+                        },
+                        onOpenGlowColorPicker = {
+                            val st = project.segments.flatMap { it.words }
+                                .firstOrNull { it.id in selectedWordIds }?.style ?: project.globalStyle
+                            activeColorPicker = ActiveColorPickerState(
+                                target = ColorTarget.TEXT,
+                                isGlow = true,
+                                isSelectedOnly = true,
+                                initialHex = st.glowColor ?: st.gradientStart ?: st.textColor,
+                                gradientStart = null,
+                                gradientEnd = null,
+                                gradientAngle = 0f
+                            )
+                        },
+                        onPreviewSelectedWord = { word ->
+                            onSeekTo(word.start)
+                            onSetPlaying(true)
+                        }
                     )
 
                     StudioTab.STYLE -> StudioStyleTab(
@@ -530,18 +698,21 @@ fun EditorScreen(
                 }
             }
 
-            // ---- BOTTOM STUDIO NAVIGATION TABS ----
+            // ---- BOTTOM STUDIO NAVIGATION TABS (5 Tabs with dedicated Highlight) ----
             HorizontalDivider(color = CapDivider, thickness = 1.dp)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(60.dp)
                     .background(CapBackground)
-                    .padding(horizontal = 6.dp),
+                    .padding(horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 BottomStudioNavItem(Icons.Outlined.Subtitles, "Captions", activeTab == StudioTab.CAPTIONS, Modifier.weight(1f).testTag("tab_captions")) {
                     activeTab = StudioTab.CAPTIONS
+                }
+                BottomStudioNavItem(Icons.Rounded.AutoFixHigh, "Highlight", activeTab == StudioTab.HIGHLIGHT, Modifier.weight(1f).testTag("tab_highlight")) {
+                    activeTab = StudioTab.HIGHLIGHT
                 }
                 BottomStudioNavItem(Icons.Outlined.Palette, "Style", activeTab == StudioTab.STYLE, Modifier.weight(1f).testTag("tab_style")) {
                     activeTab = StudioTab.STYLE

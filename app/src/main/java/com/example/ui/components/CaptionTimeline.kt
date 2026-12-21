@@ -262,7 +262,7 @@ fun CaptionTimeline(
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(94.dp)
+                .height(104.dp)
                 .background(CapBackground)
                 .border(0.5.dp, CapDivider)
                 .pointerInput(pxPerSecDp) {

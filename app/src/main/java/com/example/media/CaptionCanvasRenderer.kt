@@ -175,15 +175,25 @@ object CaptionCanvasRenderer {
 
                 var wScale = 1f
                 var wOffsetY = 0f
+                val hasWordAnim = st.animation != null && st.animation != CaptionAnimation.NONE
                 when {
                     wordAnim == CaptionAnimation.WORD_BOUNCE && mw.isActive -> {
-                        wScale = 1f + 0.14f * sin(wordProgress * PI.toFloat()).coerceAtLeast(0f)
+                        wScale = 1f + 0.16f * sin(wordProgress * PI.toFloat()).coerceAtLeast(0f)
                         wOffsetY = -8f * scaleFactor * sin(wordProgress * PI.toFloat()).coerceAtLeast(0f)
                     }
-                    st.animation == CaptionAnimation.POP_IN && mw.isActive -> {
+                    hasWordAnim && wordAnim == CaptionAnimation.POP_IN && mw.isActive -> {
                         wScale = popScale(wordProgress)
                     }
-                    segAnim == CaptionAnimation.WAVE -> {
+                    hasWordAnim && wordAnim == CaptionAnimation.SOFT_ZOOM && mw.isActive -> {
+                        wScale = 0.82f + 0.18f * (1f - (1f - wordProgress).pow(4))
+                    }
+                    hasWordAnim && wordAnim == CaptionAnimation.SLIDE_UP && mw.isActive -> {
+                        wOffsetY = (1f - easeOutCubic(wordProgress)) * 20f * scaleFactor
+                    }
+                    hasWordAnim && wordAnim == CaptionAnimation.SMOOTH_RISE && mw.isActive -> {
+                        wOffsetY = (1f - easeOutQuint(wordProgress)) * 24f * scaleFactor
+                    }
+                    segAnim == CaptionAnimation.WAVE || wordAnim == CaptionAnimation.WAVE -> {
                         wOffsetY = sin((wavePhase - globalWordIdx * 0.55f).toDouble()).toFloat() * 5.5f * scaleFactor
                     }
                 }

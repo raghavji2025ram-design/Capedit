@@ -556,6 +556,8 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
             positionPreset = prev.positionPreset,
             updatedAt = System.currentTimeMillis()
         )
+        val restoredIds = restored.segments.flatMap { s -> s.words.map { it.id } }.toSet()
+        _selectedWordIds.update { cur -> cur.intersect(restoredIds) }
         _currentProject.value = restored
         scheduleAutosave(restored)
     }
@@ -581,6 +583,8 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
             positionPreset = next.positionPreset,
             updatedAt = System.currentTimeMillis()
         )
+        val restoredIds = restored.segments.flatMap { s -> s.words.map { it.id } }.toSet()
+        _selectedWordIds.update { cur -> cur.intersect(restoredIds) }
         _currentProject.value = restored
         scheduleAutosave(restored)
     }
@@ -697,7 +701,8 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
                         end = second.last().end,
                         words = second,
                         animation = seg.animation,
-                        animationDurationMs = seg.animationDurationMs
+                        animationDurationMs = seg.animationDurationMs,
+                        animationDirection = seg.animationDirection
                     )
                 )
             }
@@ -889,7 +894,8 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
             end = target.end,
             words = secondWords,
             animation = target.animation,
-            animationDurationMs = target.animationDurationMs
+            animationDurationMs = target.animationDurationMs,
+            animationDirection = target.animationDirection
         )
 
         pushSnapshotAndApply { project ->
@@ -1065,18 +1071,31 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
         durationMs: Long,
         direction: com.example.data.model.CaptionAnimationDirection = com.example.data.model.CaptionAnimationDirection.DEFAULT
     ) {
+        val clampedDur = durationMs.coerceIn(120L, 10_000L)
         pushSnapshotAndApply { project ->
             project.copy(
                 globalStyle = project.globalStyle.copy(
                     animation = animation,
-                    animationDurationMs = durationMs,
+                    animationDurationMs = clampedDur,
                     animationDirection = direction
                 ),
-                segments = project.segments.map {
-                    it.copy(
+                segments = project.segments.map { seg ->
+                    seg.copy(
                         animation = animation,
-                        animationDurationMs = durationMs,
-                        animationDirection = direction
+                        animationDurationMs = clampedDur,
+                        animationDirection = direction,
+                        // Clear stale per-word animation copies so ALL words (normal & highlighted) stay in sync
+                        words = seg.words.map { w ->
+                            w.style?.let { st ->
+                                w.copy(
+                                    style = st.copy(
+                                        animation = null,
+                                        animationDurationMs = clampedDur,
+                                        animationDirection = direction
+                                    )
+                                )
+                            } ?: w
+                        }
                     )
                 }
             )

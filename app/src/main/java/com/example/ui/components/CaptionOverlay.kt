@@ -273,7 +273,8 @@ fun CaptionOverlay(
                                 activeSegment.start + wIdx * autoStaggerMs
                             }
                             val wElapsed = playbackMs - rawWordStart
-                            val wDur = (if (st.animation != null) st.animationDurationMs else activeSegment.animationDurationMs)
+                            val hasCustomWordAnim = st.animation != null && st.animation != CaptionAnimation.NONE
+                            val wDur = (if (hasCustomWordAnim) st.animationDurationMs else activeSegment.animationDurationMs)
                                 .coerceIn(120L, 10_000L).toFloat()
 
                             // When parked/editing outside playback range, show all words crisply at 100%
@@ -390,11 +391,6 @@ fun CaptionOverlay(
                                 else -> 0f
                             }
 
-                            // Only apply per-word extra rotation if different from global box rotation
-                            val extraWordRot = if (word.style != null) {
-                                word.style.rotationDeg - boxRotationDeg
-                            } else 0f
-
                             StyledCaptionWord(
                                 displayText = shownText,
                                 style = st,
@@ -407,7 +403,6 @@ fun CaptionOverlay(
                                     translationX = wShiftX
                                     translationY = wShiftY
                                     alpha = wAlpha
-                                    rotationZ = extraWordRot
                                 }
                             )
                         }

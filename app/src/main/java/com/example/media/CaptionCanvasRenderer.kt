@@ -160,7 +160,8 @@ object CaptionCanvasRenderer {
                     segment.start + globalWordIdx * autoStaggerMs
                 }
                 val wordElapsed = timeMs - rawWordStart
-                val wordDur = (if (st.animation != null) st.animationDurationMs else segment.animationDurationMs)
+                val hasCustomWordAnim = st.animation != null && st.animation != CaptionAnimation.NONE
+                val wordDur = (if (hasCustomWordAnim) st.animationDurationMs else segment.animationDurationMs)
                     .coerceIn(120L, 10_000L).toFloat()
                 val wordVisible = wordAnim == CaptionAnimation.NONE || wordElapsed >= 0L
                 val wordProgress = if (wordAnim == CaptionAnimation.NONE) 1f else if (!wordVisible) 0f else (wordElapsed / wordDur).coerceIn(0f, 1f)
@@ -249,16 +250,11 @@ object CaptionCanvasRenderer {
 
                 globalWordIdx++
 
-                val extraWordRot = if (mw.word.style != null) {
-                    mw.word.style.rotationDeg - boxRotation
-                } else 0f
-
                 val wordCenterX = cursorX + wOffsetX + mw.width / 2f
                 val wordCenterY = baselineY + (mw.ascent + mw.descent) / 2f + wOffsetY
 
                 canvas.save()
                 canvas.translate(wordCenterX, wordCenterY)
-                canvas.rotate(extraWordRot)
                 canvas.scale(wScale, wScale)
                 canvas.translate(-wordCenterX, -wordCenterY)
 

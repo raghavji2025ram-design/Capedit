@@ -199,10 +199,12 @@ object CaptionExporter {
                         val c = argbToAssColor(parseHexColorInt(st.gradientStart ?: st.textColor, Color.WHITE))
                         val oc = argbToAssColor(parseHexColorInt(st.outlineColor, Color.BLACK))
                         val fs = (st.size * 2.8f).toInt().coerceIn(28, 180)
-                        val wBlur = if (st.glow) String.format(Locale.US, "\\blur%.1f", 3.5f * st.glowIntensity.coerceIn(0.2f, 1.5f)) else ""
+                        val wBlur = if (st.glow) String.format(Locale.US, "\\blur%.1f", 3.5f * st.glowIntensity.coerceIn(0.2f, 1.5f)) else "\\blur0"
                         append("{\\fn${st.fontFamily}\\fs$fs\\b${if (st.bold) 1 else 0}\\i${if (st.italic) 1 else 0}\\u${if (st.underline) 1 else 0}\\1c$c\\3c$oc\\bord${st.outlineWidth.toInt()}$wBlur}")
                         append(escaped)
-                        append("{\\r}")
+                        // Restore default style fields WITHOUT {\r} so \pos/\move/\frz rotation stay intact
+                        val gBlur = if (g.glow) String.format(Locale.US, "\\blur%.1f", 3.5f * g.glowIntensity.coerceIn(0.2f, 1.5f)) else "\\blur0"
+                        append("{\\fn${g.fontFamily}\\fs$fontSizePx\\b$boldFlag\\i$italicFlag\\u$underlineFlag\\1c$primaryAss\\3c$outlineAss\\bord${g.outlineWidth.toInt()}$gBlur}")
                     } else {
                         append(escaped)
                     }

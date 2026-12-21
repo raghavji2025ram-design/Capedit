@@ -292,6 +292,19 @@ fun sanitizeSegmentTimings(segments: List<Segment>, maxDurationMs: Long = Long.M
 fun effectiveStyleFor(word: Word, globalStyle: Style): Style = word.style ?: globalStyle
 
 fun mergeStyleIntoWord(word: Word, globalStyle: Style, transform: (Style) -> Style): Word {
-    val base = word.style ?: globalStyle.copy()
-    return word.copy(style = transform(base))
+    val isNewOverride = word.style == null
+    val base = word.style ?: globalStyle.copy(
+        rotationDeg = 0f,
+        rotationLocked = false,
+        animation = null
+    )
+    val updated = transform(base)
+    // Never let global rotation be accidentally baked into per-word style
+    return word.copy(
+        style = if (isNewOverride && updated.animation == null) {
+            updated.copy(rotationDeg = 0f, animation = null)
+        } else {
+            updated.copy(rotationDeg = 0f)
+        }
+    )
 }

@@ -327,16 +327,19 @@ fun GlobalStyleSheet(
                 }
                 if (currentAnim != CaptionAnimation.NONE) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        val durLabel = if (g.animationDurationMs >= 1000L) {
+                            String.format(java.util.Locale.US, "%.1fs", g.animationDurationMs / 1000f)
+                        } else "${g.animationDurationMs}ms"
                         Text(
-                            "${g.animationDurationMs}ms",
+                            durLabel,
                             style = MaterialTheme.typography.labelSmall,
                             color = CapTextSecondary,
                             modifier = Modifier.width(60.dp)
                         )
                         Slider(
-                            value = g.animationDurationMs.toFloat(),
+                            value = g.animationDurationMs.toFloat().coerceIn(150f, 10000f),
                             onValueChange = { ms -> onApplyAnimationAll(currentAnim, ms.toLong()) },
-                            valueRange = 120f..900f,
+                            valueRange = 150f..10000f,
                             modifier = Modifier.weight(1f),
                             colors = SliderDefaults.colors(
                                 thumbColor = CapTextPrimary,

@@ -59,6 +59,10 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -1132,14 +1136,19 @@ fun StudioRotateTab(
                     Text("Reset 0°", fontSize = 11.sp, color = CapTextSecondary)
                 }
             }
+            var sliderUndoPushed by remember { mutableStateOf(false) }
             Slider(
                 value = rotationDeg.coerceIn(-180f, 180f),
                 enabled = !rotationLocked,
                 onValueChange = { raw ->
-                    val (snapped, _) = snapRotationAngle(raw, thresholdDeg = 3.5f)
+                    if (!sliderUndoPushed) {
+                        onBeginRotate()
+                        sliderUndoPushed = true
+                    }
+                    val (snapped, _) = snapRotationAngle(raw, thresholdDeg = 2.5f)
                     onChangeRotation(snapped)
                 },
-                onValueChangeFinished = { },
+                onValueChangeFinished = { sliderUndoPushed = false },
                 valueRange = -180f..180f,
                 colors = SliderDefaults.colors(
                     thumbColor = CapSelectionYellow,

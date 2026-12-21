@@ -836,6 +836,73 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
         _selectedWordIds.value = emptySet()
     }
 
+    fun cutSegmentAtTime(segmentId: String, cutMs: Long) {
+        val current = _currentProject.value ?: return
+        val target = current.segments.firstOrNull { it.id == segmentId } ?: return
+        if (target.words.isEmpty()) return
+
+        val segSpan = target.end - target.start
+        if (segSpan < 300L) {
+            _toastMessage.value = "Caption is too short to cut"
+            return
+        }
+
+        val splitAt = if (cutMs in (target.start + 150L)..(target.end - 150L)) {
+            cutMs
+        } else {
+            (target.start + target.end) / 2L
+        }
+
+        val firstWords: List<Word>
+        val secondWords: List<Word>
+
+        if (target.words.size == 1) {
+            val w = target.words.first()
+            firstWords = listOf(w.copy(id = UUID.randomUUID().toString(), start = target.start, end = splitAt))
+            secondWords = listOf(w.copy(id = UUID.randomUUID().toString(), start = splitAt, end = target.end))
+        } else {
+            val byTime = target.words.indexOfFirst { it.start >= splitAt || (it.start + it.end) / 2L >= splitAt }
+            val splitIndex = if (byTime in 1 until target.words.size) byTime else (target.words.size / 2).coerceAtLeast(1)
+            val rawFirst = target.words.take(splitIndex)
+            val rawSecond = target.words.drop(splitIndex)
+
+            firstWords = rawFirst.mapIndexed { idx, w ->
+                val ws = if (idx == 0) target.start else w.start.coerceIn(target.start, splitAt - 40L)
+                val we = if (idx == rawFirst.lastIndex) splitAt else w.end.coerceIn(ws + 40L, splitAt)
+                w.copy(start = ws, end = we.coerceAtLeast(ws + 40L))
+            }
+            secondWords = rawSecond.mapIndexed { idx, w ->
+                val ws = if (idx == 0) splitAt else w.start.coerceIn(splitAt, target.end - 40L)
+                val we = if (idx == rawSecond.lastIndex) target.end else w.end.coerceIn(ws + 40L, target.end)
+                w.copy(start = ws, end = we.coerceAtLeast(ws + 40L))
+            }
+        }
+
+        val partA = target.copy(
+            start = target.start,
+            end = splitAt,
+            words = firstWords
+        )
+        val partB = Segment(
+            id = UUID.randomUUID().toString(),
+            start = splitAt,
+            end = target.end,
+            words = secondWords,
+            animation = target.animation,
+            animationDurationMs = target.animationDurationMs
+        )
+
+        pushSnapshotAndApply { project ->
+            val updated = project.segments.flatMap { seg ->
+                if (seg.id == segmentId) listOf(partA, partB) else listOf(seg)
+            }.sortedBy { it.start }
+            project.copy(segments = updated)
+        }
+        _selectedWordIds.value = secondWords.map { it.id }.toSet()
+        seekTo(splitAt)
+        _toastMessage.value = "Caption split into 2 clips"
+    }
+
     // ---- Highlight Mode & Global Style ----
 
     fun applyStyleToSelectedWords(transform: (Style) -> Style) {

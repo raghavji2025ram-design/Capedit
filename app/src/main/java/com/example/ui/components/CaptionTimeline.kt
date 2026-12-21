@@ -1,18 +1,25 @@
 package com.example.ui.components
 
+import android.graphics.Bitmap
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -25,6 +32,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCut
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DragIndicator
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -35,6 +45,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -49,8 +60,10 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
@@ -63,10 +76,12 @@ import androidx.compose.ui.zIndex
 import com.example.data.model.Segment
 import com.example.data.model.formatTimestampDetailed
 import com.example.data.model.formatTimestampMmSs
+import com.example.media.AudioExtractor
 import com.example.ui.theme.CapAccentCyan
 import com.example.ui.theme.CapActiveSegment
 import com.example.ui.theme.CapBackground
 import com.example.ui.theme.CapChip
+import com.example.ui.theme.CapDanger
 import com.example.ui.theme.CapDivider
 import com.example.ui.theme.CapHandle
 import com.example.ui.theme.CapSelectionYellow
@@ -82,14 +97,15 @@ import kotlin.math.roundToInt
 
 /**
  * Interactive center-playhead multi-track caption timeline:
- * - Scrub smoothly across time with live video sync
- * - Zoom 0.65x–4x (pixels per second)
- * - Tap caption blocks to select & seek
- * - Press & hold any caption block, then drag left/right to move it cleanly on the timeline
- * - Drag left/right edges on the selected segment to trim timing accurately
+ * - Real video frame filmstrip rendered inside the timeline video track
+ * - Clean timeline by default; tapping a caption block reveals Cut / Delete / Close controls
+ * - Tapping empty timeline space or Close hides controls back to the clean timeline
+ * - Press & hold any caption block, then drag left/right to move it smoothly
+ * - Drag left/right yellow edges on the selected cue to trim timing precisely
  */
 @Composable
 fun CaptionTimeline(
+    videoPath: String,
     segments: List<Segment>,
     durationMs: Long,
     playbackMs: Long,
@@ -102,6 +118,9 @@ fun CaptionTimeline(
     onUpdateSegmentTiming: (segmentId: String, newStartMs: Long, newEndMs: Long) -> Unit,
     onMoveSegmentStart: (segmentId: String) -> Unit = onTrimSegmentStart,
     onMoveSegment: (segmentId: String, newStartMs: Long) -> Unit = { _, _ -> },
+    onCutSegment: (segmentId: String, cutMs: Long) -> Unit = { _, _ -> },
+    onDeleteSegment: (segmentId: String) -> Unit = {},
+    onClearSelection: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val safeDurationMs = durationMs.coerceAtLeast(
@@ -113,6 +132,26 @@ fun CaptionTimeline(
 
     var draggingSegmentId by remember { mutableStateOf<String?>(null) }
     var draggingRangeLabel by remember { mutableStateOf("") }
+
+    // Contextual action bar appears ONLY after user explicitly taps a caption block
+    var activeActionSegmentId by remember { mutableStateOf<String?>(null) }
+    val activeActionSegment = segments.firstOrNull { it.id == activeActionSegmentId }
+    val showContextualActions = activeActionSegment != null
+
+    // Extract video filmstrip frames asynchronously once per video/duration
+    var filmstripFrames by remember(videoPath) { mutableStateOf<List<Bitmap>>(emptyList()) }
+    LaunchedEffect(videoPath, safeDurationMs) {
+        if (videoPath.isNotBlank()) {
+            val targetCount = (safeDurationMs / 1500L).toInt().coerceIn(8, 18)
+            filmstripFrames = AudioExtractor.loadVideoFilmstrip(
+                videoPath = videoPath,
+                durationMs = safeDurationMs,
+                frameCount = targetCount,
+                thumbWidth = 84,
+                thumbHeight = 120
+            )
+        }
+    }
 
     val haptics = LocalHapticFeedback.current
     val latestPlaybackMs by rememberUpdatedState(playbackMs)
@@ -133,7 +172,7 @@ fun CaptionTimeline(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(48.dp)
+                .height(46.dp)
                 .padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
@@ -161,7 +200,7 @@ fun CaptionTimeline(
 
                 Box(
                     modifier = Modifier
-                        .size(38.dp)
+                        .size(36.dp)
                         .clip(CircleShape)
                         .background(CapSelectionYellow)
                         .clickable(onClick = onTogglePlayPause)
@@ -257,14 +296,137 @@ fun CaptionTimeline(
             }
         }
 
-        // ---- Interactive Scrubbable Time Ruler & Caption Track ----
+        // ---- Contextual Action Bar (Hidden by default; shown ONLY when a cue block is clicked) ----
+        AnimatedVisibility(
+            visible = showContextualActions,
+            enter = fadeIn() + expandVertically(),
+            exit = fadeOut() + shrinkVertically()
+        ) {
+            activeActionSegment?.let { cue ->
+                val canCut = (cue.end - cue.start) >= 300L
+                val isPlayheadInside = playbackMs in (cue.start + 150L)..(cue.end - 150L)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(40.dp)
+                        .background(Color(0xFF0E1D17))
+                        .border(0.5.dp, CapDivider)
+                        .padding(horizontal = 10.dp)
+                        .testTag("timeline_cue_action_bar"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = cue.words.joinToString(" ") { it.visibleText },
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = CapTextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 8.dp)
+                    )
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (canCut) CapSelectionYellow else CapChip)
+                                .clickable(enabled = canCut) {
+                                    onCutSegment(cue.id, playbackMs)
+                                    activeActionSegmentId = null
+                                }
+                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                                .testTag("timeline_cut_button"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ContentCut,
+                                contentDescription = "Cut caption at playhead",
+                                tint = if (canCut) CapBackground else CapTextTimestamp,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = if (isPlayheadInside) "Cut" else "Split",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (canCut) CapBackground else CapTextTimestamp
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(CapDanger.copy(alpha = 0.16f))
+                                .border(1.dp, CapDanger.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
+                                .clickable {
+                                    onDeleteSegment(cue.id)
+                                    activeActionSegmentId = null
+                                }
+                                .padding(horizontal = 8.dp, vertical = 5.dp)
+                                .testTag("timeline_delete_button"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DeleteOutline,
+                                contentDescription = "Delete caption",
+                                tint = CapDanger,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = "Delete",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = CapDanger
+                            )
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(CircleShape)
+                                .background(CapChip)
+                                .clickable {
+                                    activeActionSegmentId = null
+                                    onClearSelection()
+                                }
+                                .testTag("timeline_close_actions_button"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Hide caption actions",
+                                tint = CapTextSecondary,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // ---- Interactive Scrubbable Time Ruler, Video Filmstrip & Caption Track ----
         val density = LocalDensity.current
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(104.dp)
+                .height(126.dp)
                 .background(CapBackground)
                 .border(0.5.dp, CapDivider)
+                .pointerInput(Unit) {
+                    detectTapGestures {
+                        if (activeActionSegmentId != null) {
+                            activeActionSegmentId = null
+                            onClearSelection()
+                        }
+                    }
+                }
                 .pointerInput(pxPerSecDp) {
                     val pxPerMs = with(density) { pxPerSecDp.dp.toPx() } / 1000f
                     detectHorizontalDragGestures { change, dragAmount ->
@@ -282,13 +444,12 @@ fun CaptionTimeline(
             val centerPx = viewWidthPx / 2f
             val pxPerMs = with(density) { pxPerSecDp.dp.toPx() } / 1000f
 
-            // Visible time window centered at playbackMs
             val visibleStartMs = (playbackMs - (centerPx / pxPerMs)).toLong()
             val visibleEndMs = (playbackMs + (centerPx / pxPerMs)).toLong()
 
-            // Background ruler ticks + video base track strip
+            // Background ruler ticks
             Canvas(modifier = Modifier.fillMaxSize()) {
-                val rulerHeight = 22.dp.toPx()
+                val rulerHeight = 20.dp.toPx()
                 drawRect(
                     color = CapSurfaceElevated,
                     topLeft = Offset.Zero,
@@ -309,12 +470,12 @@ fun CaptionTimeline(
                     if (x in -2f..(size.width + 2f)) {
                         drawLine(
                             color = CapHandle,
-                            start = Offset(x, rulerHeight - 9.dp.toPx()),
+                            start = Offset(x, rulerHeight - 8.dp.toPx()),
                             end = Offset(x, rulerHeight),
                             strokeWidth = 1.5f
                         )
                         drawLine(
-                            color = CapDivider.copy(alpha = 0.55f),
+                            color = CapDivider.copy(alpha = 0.45f),
                             start = Offset(x, rulerHeight),
                             end = Offset(x, size.height),
                             strokeWidth = 1f
@@ -326,26 +487,13 @@ fun CaptionTimeline(
                         if (mx in -2f..(size.width + 2f)) {
                             drawLine(
                                 color = CapDivider,
-                                start = Offset(mx, rulerHeight - 5.dp.toPx()),
+                                start = Offset(mx, rulerHeight - 4.dp.toPx()),
                                 end = Offset(mx, rulerHeight),
                                 strokeWidth = 1f
                             )
                         }
                     }
                     t += tickStepMs
-                }
-
-                // Video duration span bar (0..durationMs)
-                val barTop = rulerHeight + 6.dp.toPx()
-                val barHeight = 9.dp.toPx()
-                val vx1 = (centerPx + (0L - playbackMs) * pxPerMs).coerceIn(0f, size.width)
-                val vx2 = (centerPx + (safeDurationMs - playbackMs) * pxPerMs).coerceIn(0f, size.width)
-                if (vx2 > vx1) {
-                    drawRect(
-                        color = Color(0xFF1F2B40),
-                        topLeft = Offset(vx1, barTop),
-                        size = androidx.compose.ui.geometry.Size(vx2 - vx1, barHeight)
-                    )
                 }
             }
 
@@ -373,8 +521,58 @@ fun CaptionTimeline(
                 lt += labelStepMs
             }
 
-            // Caption Segment Blocks Layer
-            val trackTopPx = with(density) { 42.dp.roundToPx() }
+            // ---- Video Filmstrip Track (real extracted video thumbnails across 0..durationMs) ----
+            val filmTopDp = 24.dp
+            val filmHeightDp = 38.dp
+            val filmStartPx = centerPx + (0L - playbackMs) * pxPerMs
+            val filmWidthPx = (safeDurationMs * pxPerMs).coerceAtLeast(with(density) { 40.dp.toPx() })
+            val filmWidthDp = with(density) { filmWidthPx.toDp() }
+            val thumbSlotWidthDp = 32.dp
+            val thumbSlotWidthPx = with(density) { thumbSlotWidthDp.toPx() }.coerceAtLeast(1f)
+            val totalSlots = ceil(filmWidthPx / thumbSlotWidthPx).toInt().coerceAtLeast(1)
+
+            Box(
+                modifier = Modifier
+                    .offset { IntOffset(filmStartPx.roundToInt(), with(density) { filmTopDp.roundToPx() }) }
+                    .width(filmWidthDp)
+                    .height(filmHeightDp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(Color(0xFF13261E))
+                    .border(1.dp, CapDivider.copy(alpha = 0.85f), RoundedCornerShape(6.dp))
+                    .testTag("timeline_video_filmstrip")
+            ) {
+                if (filmstripFrames.isNotEmpty()) {
+                    for (slotIdx in 0 until totalSlots) {
+                        val slotX = slotIdx * thumbSlotWidthPx
+                        if (filmStartPx + slotX + thumbSlotWidthPx < -16f || filmStartPx + slotX > viewWidthPx + 16f) continue
+                        val frac = (slotIdx.toFloat() / totalSlots.coerceAtLeast(1)).coerceIn(0f, 0.999f)
+                        val frameIdx = (frac * filmstripFrames.size).toInt().coerceIn(0, filmstripFrames.lastIndex)
+                        Image(
+                            bitmap = filmstripFrames[frameIdx].asImageBitmap(),
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .offset { IntOffset(slotX.roundToInt(), 0) }
+                                .width(thumbSlotWidthDp + 0.5.dp)
+                                .fillMaxHeight()
+                        )
+                    }
+                } else {
+                    Text(
+                        text = "VIDEO",
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = CapTextTimestamp,
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .padding(start = 8.dp)
+                    )
+                }
+            }
+
+            // ---- Caption Segment Blocks Layer ----
+            val trackTopPx = with(density) { 68.dp.roundToPx() }
             val trackHeightDp = 42.dp
 
             segments.forEach { seg ->
@@ -383,7 +581,8 @@ fun CaptionTimeline(
                 val xStartPx = centerPx + (seg.start - playbackMs) * pxPerMs
                 val widthPx = ((seg.end - seg.start).coerceAtLeast(150L) * pxPerMs).coerceAtLeast(with(density) { 42.dp.toPx() })
                 val isCurrent = playbackMs in seg.start..seg.end
-                val isSelected = seg.id == selectedSegmentId
+                val isActionSelected = seg.id == activeActionSegmentId
+                val isSelected = isActionSelected || (activeActionSegmentId == null && seg.id == selectedSegmentId)
                 val isMoving = seg.id == draggingSegmentId
                 val widthDp = with(density) { widthPx.toDp() }
                 val blockText = seg.words.joinToString(" ") { it.visibleText }
@@ -394,7 +593,7 @@ fun CaptionTimeline(
 
                 Box(
                     modifier = Modifier
-                        .zIndex(if (isMoving) 10f else if (isSelected) 4f else 1f)
+                        .zIndex(if (isMoving) 10f else if (isActionSelected) 5f else if (isSelected) 3f else 1f)
                         .offset {
                             IntOffset(
                                 xStartPx.roundToInt(),
@@ -410,25 +609,27 @@ fun CaptionTimeline(
                         .clip(RoundedCornerShape(9.dp))
                         .background(
                             when {
-                                isMoving -> Color(0xFF3E3519)
-                                isSelected -> CapActiveSegment
-                                isCurrent -> Color(0xFF1F3840)
+                                isMoving -> Color(0xFF163D2B)
+                                isActionSelected -> CapActiveSegment
+                                isCurrent -> Color(0xFF18382B)
                                 else -> CapChip
                             }
                         )
                         .border(
-                            width = if (isMoving) 2.dp else if (isSelected) 1.5.dp else 1.dp,
+                            width = if (isMoving || isActionSelected) 2.dp else if (isSelected) 1.5.dp else 1.dp,
                             color = when {
-                                isMoving -> CapSelectionYellow
-                                isSelected -> CapSelectionYellow
+                                isMoving || isActionSelected -> CapSelectionYellow
                                 isCurrent -> CapAccentCyan
                                 else -> CapDivider
                             },
                             shape = RoundedCornerShape(9.dp)
                         )
                         .clickable {
+                            activeActionSegmentId = seg.id
                             onSelectSegment(seg)
-                            onSeekTo(seg.start)
+                            if (playbackMs !in seg.start..seg.end) {
+                                onSeekTo(seg.start)
+                            }
                         }
                         .pointerInput(seg.id, pxPerMs) {
                             detectDragGesturesAfterLongPress(
@@ -437,6 +638,7 @@ fun CaptionTimeline(
                                     dragStartBase = latestSeg.start
                                     dragEndBase = latestSeg.end
                                     draggingSegmentId = latestSeg.id
+                                    activeActionSegmentId = latestSeg.id
                                     draggingRangeLabel = "${formatTimestampDetailed(dragStartBase)} → ${formatTimestampDetailed(dragEndBase)}"
                                     latestOnSelect(latestSeg)
                                     latestOnMoveStart(latestSeg.id)
@@ -466,11 +668,11 @@ fun CaptionTimeline(
                     Row(
                         modifier = Modifier
                             .align(Alignment.CenterStart)
-                            .padding(horizontal = if (isSelected) 12.dp else 7.dp),
+                            .padding(horizontal = if (isActionSelected) 12.dp else 7.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
-                        if (isSelected || isMoving) {
+                        if (isActionSelected || isMoving) {
                             Icon(
                                 imageVector = Icons.Rounded.DragIndicator,
                                 contentDescription = "Hold and drag to move",
@@ -481,15 +683,15 @@ fun CaptionTimeline(
                         Text(
                             text = blockText,
                             fontSize = 11.sp,
-                            fontWeight = if (isSelected || isCurrent || isMoving) FontWeight.SemiBold else FontWeight.Normal,
+                            fontWeight = if (isActionSelected || isCurrent || isMoving) FontWeight.SemiBold else FontWeight.Normal,
                             color = CapTextPrimary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
 
-                    // Left Trim Handle (visible when selected, thumb-friendly width)
-                    if (isSelected && !isMoving) {
+                    // Left & Right Trim Handles (only shown when user tapped this caption block)
+                    if (isActionSelected && !isMoving) {
                         Box(
                             modifier = Modifier
                                 .align(Alignment.CenterStart)
@@ -521,7 +723,6 @@ fun CaptionTimeline(
                             )
                         }
 
-                        // Right Trim Handle
                         Box(
                             modifier = Modifier
                                 .align(Alignment.CenterEnd)
@@ -573,19 +774,6 @@ fun CaptionTimeline(
                     strokeWidth = 2.dp.toPx()
                 )
             }
-
-            // Subtle helper pill when captions are present & not dragging
-            if (segments.isNotEmpty() && draggingSegmentId == null) {
-                Text(
-                    text = "Hold & drag caption to move",
-                    fontSize = 9.sp,
-                    color = CapTextTimestamp,
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(end = 6.dp, bottom = 2.dp)
-                )
-            }
         }
     }
 }
-

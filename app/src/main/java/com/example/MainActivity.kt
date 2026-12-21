@@ -226,6 +226,7 @@ class MainActivity : ComponentActivity() {
                                 onUpdateSegmentTiming = viewModel::updateSegmentTimingLive,
                                 onMoveSegment = viewModel::moveSegmentTimingLive,
                                 onUpdateSegmentText = viewModel::updateSegmentText,
+                                onCutSegment = viewModel::cutSegmentAtTime,
                                 onDeleteSegment = viewModel::deleteSegment,
                                 onAddManualWord = viewModel::addManualWordAtCurrentTime,
                                 onApplyStyleToSelected = viewModel::applyStyleToSelectedWords,

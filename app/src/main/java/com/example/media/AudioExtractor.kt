@@ -454,6 +454,57 @@ object AudioExtractor {
         }
     }
 
+    suspend fun loadVideoFilmstrip(
+        videoPath: String,
+        durationMs: Long,
+        frameCount: Int = 12,
+        thumbWidth: Int = 84,
+        thumbHeight: Int = 120
+    ): List<Bitmap> = withContext(Dispatchers.IO) {
+        if (videoPath.isBlank() || !File(videoPath).exists()) return@withContext emptyList()
+        val safeCount = frameCount.coerceIn(2, 24)
+        val safeDurMs = durationMs.coerceAtLeast(1000L)
+        val retriever = MediaMetadataRetriever()
+        val frames = mutableListOf<Bitmap>()
+        try {
+            retriever.setDataSource(videoPath)
+            val stepMs = safeDurMs / safeCount.toFloat()
+            for (i in 0 until safeCount) {
+                val timeUs = ((i * stepMs) + stepMs * 0.25f).toLong().coerceAtLeast(0L) * 1000L
+                val raw = retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                    ?: if (frames.isEmpty()) retriever.frameAtTime else null
+                if (raw != null) {
+                    val scaled = centerCropBitmap(raw, thumbWidth, thumbHeight)
+                    if (scaled !== raw) raw.recycle()
+                    frames.add(scaled)
+                }
+            }
+        } catch (_: Throwable) {
+            // Return whatever frames were extracted cleanly
+        } finally {
+            runCatching { retriever.release() }
+        }
+        frames
+    }
+
+    private fun centerCropBitmap(src: Bitmap, targetW: Int, targetH: Int): Bitmap {
+        val sw = src.width.coerceAtLeast(1)
+        val sh = src.height.coerceAtLeast(1)
+        val targetAspect = targetW.toFloat() / targetH.toFloat()
+        val srcAspect = sw.toFloat() / sh.toFloat()
+        val (cropW, cropH) = if (srcAspect > targetAspect) {
+            ((sh * targetAspect).toInt().coerceIn(1, sw)) to sh
+        } else {
+            sw to ((sw / targetAspect).toInt().coerceIn(1, sh))
+        }
+        val cropX = ((sw - cropW) / 2).coerceAtLeast(0)
+        val cropY = ((sh - cropH) / 2).coerceAtLeast(0)
+        val cropped = Bitmap.createBitmap(src, cropX, cropY, cropW, cropH)
+        val scaled = Bitmap.createScaledBitmap(cropped, targetW, targetH, true)
+        if (cropped !== src && cropped !== scaled) cropped.recycle()
+        return scaled
+    }
+
     private fun queryDisplayName(context: Context, uri: Uri): String? {
         return runCatching {
             context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)

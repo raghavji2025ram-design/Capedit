@@ -752,16 +752,7 @@ fun StudioHighlightTab(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
                 maxItemsInEachRow = 3
             ) {
-                listOf(
-                    CaptionAnimation.NONE,
-                    CaptionAnimation.POP_IN,
-                    CaptionAnimation.WORD_BOUNCE,
-                    CaptionAnimation.SMOOTH_RISE,
-                    CaptionAnimation.SOFT_ZOOM,
-                    CaptionAnimation.WAVE,
-                    CaptionAnimation.FADE,
-                    CaptionAnimation.SLIDE_UP
-                ).forEach { anim ->
+                CaptionAnimation.entries.filter { it != CaptionAnimation.TYPEWRITER }.forEach { anim ->
                     val selected = wordAnim == anim
                     Box(
                         modifier = Modifier

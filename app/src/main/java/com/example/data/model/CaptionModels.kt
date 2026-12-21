@@ -33,7 +33,15 @@ enum class CaptionAnimation(val displayName: String, val subtitle: String = "") 
     SLIDE_UP("Slide-up", "Fast vertical lift"),
     TYPEWRITER("Typewriter", "Letter-by-letter reveal"),
     WORD_BOUNCE("Bounce", "Active word lift"),
-    WAVE("Wave", "Smooth flowing ripple")
+    WAVE("Wave", "Smooth flowing ripple"),
+    BLUR_REVEAL("Soft Blur", "Focus fade-in"),
+    FLOAT_DRIFT("Anime Drift", "Zero-gravity float"),
+    GLOW_PULSE("Glow Pulse", "Neon AMV halo"),
+    CINEMATIC_ZOOM("AMV Zoom", "Slow dramatic zoom"),
+    GLITCH_SNAP("Glitch Cut", "Cyber flicker snap"),
+    HEARTBEAT("Beat Sync", "Rhythmic beat pulse"),
+    SLIDE_LEFT("Whip Slide", "Smooth side glide"),
+    SPARKLE_FADE("Dream Fade", "Ethereal lofi fade")
 }
 
 enum class CaptionPosition(val displayName: String, val offsetY: Float) {

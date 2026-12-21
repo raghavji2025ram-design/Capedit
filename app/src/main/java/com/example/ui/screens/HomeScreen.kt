@@ -120,7 +120,7 @@ fun HomeScreen(
             .fillMaxSize()
             .background(
                 Brush.verticalGradient(
-                    colors = listOf(Color(0xFF0F1523), CapBackground, CapBackground)
+                    colors = listOf(Color(0xFF0D2018), CapBackground, CapBackground)
                 )
             )
             .safeDrawingPadding()
@@ -150,7 +150,7 @@ fun HomeScreen(
                             .clip(RoundedCornerShape(12.dp))
                             .background(
                                 Brush.linearGradient(
-                                    listOf(CapSelectionYellow, Color(0xFFFF9A2E))
+                                    listOf(CapSelectionYellow, Color(0xFF10B981))
                                 )
                             ),
                         contentAlignment = Alignment.Center
@@ -203,7 +203,7 @@ fun HomeScreen(
                     .clip(RoundedCornerShape(22.dp))
                     .background(
                         Brush.linearGradient(
-                            colors = listOf(Color(0xFF1A2336), Color(0xFF121826))
+                            colors = listOf(Color(0xFF152C22), Color(0xFF0E1B15))
                         )
                     )
                     .border(1.dp, CapDivider, RoundedCornerShape(22.dp))

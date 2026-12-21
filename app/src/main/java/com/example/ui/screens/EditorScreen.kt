@@ -158,6 +158,7 @@ fun EditorScreen(
     onUpdateSegmentTiming: (String, Long, Long) -> Unit,
     onMoveSegment: (String, Long) -> Unit,
     onUpdateSegmentText: (String, String) -> Unit,
+    onCutSegment: (String, Long) -> Unit = { _, _ -> },
     onDeleteSegment: (String) -> Unit,
     onAddManualWord: (String) -> Unit,
     onApplyStyleToSelected: ((Style) -> Style) -> Unit,
@@ -344,7 +345,7 @@ fun EditorScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(effectivePreviewWeight)
-                .background(Color(0xFF05070B))
+                .background(Color(0xFF040A07))
                 .padding(vertical = 4.dp),
             contentAlignment = Alignment.Center
         ) {
@@ -523,6 +524,7 @@ fun EditorScreen(
         // ---- INTERACTIVE MULTI-TRACK TIMELINE (Hidden when collapsed or dragged down) ----
         if (!isTimelineCollapsed || isFullscreen) {
             CaptionTimeline(
+                videoPath = project.videoPath,
                 segments = project.segments,
                 durationMs = project.durationMs,
                 playbackMs = playbackMs,
@@ -534,7 +536,10 @@ fun EditorScreen(
                 onTrimSegmentStart = onTrimSegmentStart,
                 onUpdateSegmentTiming = onUpdateSegmentTiming,
                 onMoveSegmentStart = onTrimSegmentStart,
-                onMoveSegment = onMoveSegment
+                onMoveSegment = onMoveSegment,
+                onCutSegment = onCutSegment,
+                onDeleteSegment = onDeleteSegment,
+                onClearSelection = onClearSelection
             )
         }
 

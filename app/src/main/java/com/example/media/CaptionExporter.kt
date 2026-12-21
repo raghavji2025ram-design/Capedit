@@ -160,12 +160,19 @@ object CaptionExporter {
             val assRot = -g.rotationDeg // ASS rotation is CCW-positive
             val rotTag = if (kotlin.math.abs(assRot) > 0.1f) String.format(Locale.US, "\\frz%.1f", assRot) else ""
             val blurTag = if (g.glow) String.format(Locale.US, "\\blur%.1f", 3.5f * g.glowIntensity.coerceIn(0.2f, 1.5f)) else ""
-            val animDur = seg.animationDurationMs.coerceIn(100L, 1500L)
+            val animDur = seg.animationDurationMs.coerceIn(100L, 10_000L)
             val animTag = when (seg.animation) {
-                CaptionAnimation.FADE -> "\\pos($posX,$posY)\\fad($animDur,120)"
+                CaptionAnimation.FADE, CaptionAnimation.SPARKLE_FADE -> "\\pos($posX,$posY)\\fad($animDur,220)"
+                CaptionAnimation.BLUR_REVEAL -> "\\pos($posX,$posY)\\blur8\\fad($animDur,180)\\t(0,$animDur,\\blur0)"
                 CaptionAnimation.POP_IN -> "\\pos($posX,$posY)\\fscx60\\fscy60\\t(0,$animDur,\\fscx100\\fscy100)"
                 CaptionAnimation.SOFT_ZOOM -> "\\pos($posX,$posY)\\fscx86\\fscy86\\fad(${(animDur / 2).coerceAtLeast(80L)},0)\\t(0,$animDur,\\fscx100\\fscy100)"
+                CaptionAnimation.CINEMATIC_ZOOM -> "\\pos($posX,$posY)\\fscx92\\fscy92\\fad(${(animDur / 3).coerceAtLeast(100L)},180)\\t(0,$animDur,\\fscx108\\fscy108)"
                 CaptionAnimation.SMOOTH_RISE, CaptionAnimation.SLIDE_UP -> "\\move($posX,${posY + 42},$posX,$posY,0,$animDur)\\fad(${(animDur / 2).coerceAtLeast(80L)},0)"
+                CaptionAnimation.SLIDE_LEFT -> "\\move(${posX + 90},$posY,$posX,$posY,0,$animDur)\\fad(${(animDur / 3).coerceAtLeast(80L)},0)"
+                CaptionAnimation.FLOAT_DRIFT -> "\\move($posX,${posY + 18},$posX,${posY - 12},0,$animDur)\\fad(280,180)"
+                CaptionAnimation.GLOW_PULSE -> "\\pos($posX,$posY)\\blur5\\t(0,${(animDur / 2).coerceAtLeast(120L)},\\blur10)\\t(${(animDur / 2).coerceAtLeast(120L)},$animDur,\\blur4)"
+                CaptionAnimation.HEARTBEAT -> "\\pos($posX,$posY)\\fscx100\\fscy100\\t(0,${(animDur / 4).coerceAtLeast(80L)},\\fscx112\\fscy112)\\t(${(animDur / 4).coerceAtLeast(80L)},${(animDur / 2).coerceAtLeast(160L)},\\fscx100\\fscy100)"
+                CaptionAnimation.GLITCH_SNAP -> "\\pos($posX,$posY)\\fscx116\\fscy92\\t(0,${(animDur / 3).coerceAtLeast(60L)},\\fscx96\\fscy104)\\t(${(animDur / 3).coerceAtLeast(60L)},$animDur,\\fscx100\\fscy100)"
                 else -> "\\pos($posX,$posY)"
             }
             val lineText = buildString {

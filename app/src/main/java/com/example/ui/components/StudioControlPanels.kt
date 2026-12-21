@@ -209,7 +209,7 @@ fun StudioCaptionsTab(
                             .background(
                                 when {
                                     isSelected -> CapActiveSegment
-                                    isActive -> Color(0xFF1A2935)
+                                    isActive -> Color(0xFF153125)
                                     else -> CapSurfaceElevated
                                 }
                             )
@@ -312,7 +312,7 @@ fun StudioCaptionsTab(
                                             .background(
                                                 when {
                                                     wordSelected -> CapSelectionYellow.copy(alpha = 0.22f)
-                                                    isPlayingWord -> Color(0xFF33445F)
+                                                    isPlayingWord -> Color(0xFF1F4C39)
                                                     else -> CapChip
                                                 }
                                             )
@@ -909,15 +909,24 @@ fun StudioMotionTab(
                 .clip(RoundedCornerShape(14.dp))
                 .background(CapSurfaceElevated)
                 .border(1.dp, CapDivider, RoundedCornerShape(14.dp))
-                .padding(12.dp)
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            val formattedDuration = if (durationMs >= 1000L) {
+                val secs = durationMs / 1000f
+                if (durationMs % 1000L == 0L) "${durationMs / 1000L}.0s"
+                else String.format(java.util.Locale.US, "%.1fs", secs)
+            } else {
+                "${durationMs}ms"
+            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Text("Motion smoothness / speed", fontSize = 12.sp, color = CapTextSecondary)
                 Text(
-                    "${durationMs}ms",
+                    formattedDuration,
                     fontFamily = JetBrainsMonoFontFamily,
                     fontSize = 12.sp,
                     color = CapAccentCyan,
@@ -925,11 +934,38 @@ fun StudioMotionTab(
                 )
             }
             Slider(
-                value = durationMs.toFloat().coerceIn(150f, 1200f),
+                value = durationMs.toFloat().coerceIn(150f, 10000f),
                 onValueChange = { onSelectAnimation(currentAnimation, it.toLong()) },
-                valueRange = 150f..1200f,
-                colors = SliderDefaults.colors(thumbColor = CapAccentCyan, activeTrackColor = CapAccentCyan)
+                valueRange = 150f..10000f,
+                colors = SliderDefaults.colors(thumbColor = CapAccentCyan, activeTrackColor = CapAccentCyan),
+                modifier = Modifier.testTag("motion_duration_slider")
             )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                listOf(400L to "0.4s", 1200L to "1.2s", 3000L to "3s", 5000L to "5s", 10000L to "10s").forEach { (ms, label) ->
+                    val active = kotlin.math.abs(durationMs - ms) < 120L
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (active) CapAccentCyan else CapBackground)
+                            .border(1.dp, if (active) CapAccentCyan else CapDivider, RoundedCornerShape(8.dp))
+                            .clickable { onSelectAnimation(currentAnimation, ms) }
+                            .padding(vertical = 6.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = label,
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (active) CapBackground else CapTextSecondary
+                        )
+                    }
+                }
+            }
         }
         Spacer(Modifier.height(10.dp))
     }

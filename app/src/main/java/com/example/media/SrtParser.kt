@@ -165,8 +165,9 @@ object SrtParser {
                     end = words.last().end,
                     words = words,
                     animation = defaultAnimation,
-                    animationDurationMs = baseStyle.animationDurationMs.coerceIn(160L, 10_000L),
-                    animationDirection = baseStyle.animationDirection
+                    animationDurationMs = baseStyle.animationDurationMs.coerceIn(1L, 10_000L),
+                    animationDirection = baseStyle.animationDirection,
+                    animationSpeed = baseStyle.animationSpeed.coerceIn(0.25f, 4.0f)
                 )
             )
         }

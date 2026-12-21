@@ -832,7 +832,8 @@ fun StudioMotionTab(
     currentAnimation: CaptionAnimation,
     currentDirection: com.example.data.model.CaptionAnimationDirection = com.example.data.model.CaptionAnimationDirection.DEFAULT,
     durationMs: Long,
-    onSelectAnimation: (CaptionAnimation, Long, com.example.data.model.CaptionAnimationDirection) -> Unit,
+    speedMultiplier: Float = 1f,
+    onSelectAnimation: (CaptionAnimation, Long, com.example.data.model.CaptionAnimationDirection, Float) -> Unit,
     onPreviewAnimation: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -890,7 +891,7 @@ fun StudioMotionTab(
                         .weight(1f)
                         .clip(RoundedCornerShape(9.dp))
                         .background(if (selected) CapSelectionYellow else Color.Transparent)
-                        .clickable { onSelectAnimation(currentAnimation, durationMs, dir) }
+                        .clickable { onSelectAnimation(currentAnimation, durationMs, dir, speedMultiplier) }
                         .padding(vertical = 8.dp, horizontal = 8.dp)
                         .testTag("motion_dir_${dir.name.lowercase()}"),
                     horizontalAlignment = Alignment.CenterHorizontally
@@ -934,7 +935,7 @@ fun StudioMotionTab(
                             color = if (selected) CapAccentCyan else CapDivider,
                             shape = RoundedCornerShape(12.dp)
                         )
-                        .clickable { onSelectAnimation(anim, durationMs, currentDirection) }
+                        .clickable { onSelectAnimation(anim, durationMs, currentDirection, speedMultiplier) }
                         .padding(horizontal = 8.dp, vertical = 10.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(2.dp)
@@ -958,6 +959,7 @@ fun StudioMotionTab(
             }
         }
 
+        // ---- Motion Duration (1ms to 10.0s) ----
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -979,7 +981,7 @@ fun StudioMotionTab(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Motion smoothness / speed", fontSize = 12.sp, color = CapTextSecondary)
+                Text("Smooth duration (1ms–10s)", fontSize = 12.sp, color = CapTextSecondary)
                 Text(
                     formattedDuration,
                     fontFamily = JetBrainsMonoFontFamily,
@@ -989,32 +991,94 @@ fun StudioMotionTab(
                 )
             }
             Slider(
-                value = durationMs.toFloat().coerceIn(150f, 10000f),
-                onValueChange = { onSelectAnimation(currentAnimation, it.toLong(), currentDirection) },
-                valueRange = 150f..10000f,
+                value = durationMs.toFloat().coerceIn(1f, 10000f),
+                onValueChange = { onSelectAnimation(currentAnimation, it.toLong().coerceIn(1L, 10000L), currentDirection, speedMultiplier) },
+                valueRange = 1f..10000f,
                 colors = SliderDefaults.colors(thumbColor = CapAccentCyan, activeTrackColor = CapAccentCyan),
                 modifier = Modifier.testTag("motion_duration_slider")
             )
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
-                listOf(400L to "0.4s", 1200L to "1.2s", 3000L to "3s", 5000L to "5s", 10000L to "10s").forEach { (ms, label) ->
-                    val active = kotlin.math.abs(durationMs - ms) < 120L
+                listOf(1L to "1ms", 100L to "100ms", 400L to "0.4s", 1200L to "1.2s", 3000L to "3s", 10000L to "10s").forEach { (ms, label) ->
+                    val active = kotlin.math.abs(durationMs - ms) <= (if (ms < 100L) 10L else 120L)
                     Box(
                         modifier = Modifier
                             .weight(1f)
                             .clip(RoundedCornerShape(8.dp))
                             .background(if (active) CapAccentCyan else CapBackground)
                             .border(1.dp, if (active) CapAccentCyan else CapDivider, RoundedCornerShape(8.dp))
-                            .clickable { onSelectAnimation(currentAnimation, ms, currentDirection) }
+                            .clickable { onSelectAnimation(currentAnimation, ms, currentDirection, speedMultiplier) }
                             .padding(vertical = 6.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
                             text = label,
                             fontFamily = JetBrainsMonoFontFamily,
-                            fontSize = 10.sp,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (active) CapBackground else CapTextSecondary
+                        )
+                    }
+                }
+            }
+        }
+
+        // ---- Animation Speed Multiplier (0.25x to 4.0x) ----
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(CapSurfaceElevated)
+                .border(1.dp, CapDivider, RoundedCornerShape(14.dp))
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Animation speed", fontSize = 12.sp, color = CapTextSecondary)
+                Text(
+                    String.format(java.util.Locale.US, "%.2fx", speedMultiplier),
+                    fontFamily = JetBrainsMonoFontFamily,
+                    fontSize = 12.sp,
+                    color = CapSelectionYellow,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+            Slider(
+                value = speedMultiplier.coerceIn(0.25f, 4.0f),
+                onValueChange = { raw ->
+                    val rounded = (kotlin.math.round(raw * 20f) / 20f).coerceIn(0.25f, 4.0f)
+                    onSelectAnimation(currentAnimation, durationMs, currentDirection, rounded)
+                },
+                valueRange = 0.25f..4.0f,
+                colors = SliderDefaults.colors(thumbColor = CapSelectionYellow, activeTrackColor = CapSelectionYellow),
+                modifier = Modifier.testTag("motion_speed_slider")
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                listOf(0.25f to "0.25x", 0.5f to "0.5x", 1.0f to "1x", 1.5f to "1.5x", 2.0f to "2x", 4.0f to "4x").forEach { (spd, label) ->
+                    val active = abs(speedMultiplier - spd) < 0.08f
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (active) CapSelectionYellow else CapBackground)
+                            .border(1.dp, if (active) CapSelectionYellow else CapDivider, RoundedCornerShape(8.dp))
+                            .clickable { onSelectAnimation(currentAnimation, durationMs, currentDirection, spd) }
+                            .padding(vertical = 6.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = label,
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontSize = 9.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = if (active) CapBackground else CapTextSecondary
                         )

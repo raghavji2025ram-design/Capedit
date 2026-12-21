@@ -461,7 +461,18 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun updatePlaybackPosition(ms: Long) {
-        _playbackMs.value = ms.coerceAtLeast(0L)
+        val maxDur = _currentProject.value?.durationMs?.takeIf { it > 0L } ?: Long.MAX_VALUE
+        _playbackMs.value = ms.coerceIn(0L, maxDur)
+    }
+
+    fun syncProjectDurationIfNeeded(detectedMs: Long) {
+        if (detectedMs <= 0L) return
+        val current = _currentProject.value ?: return
+        if (detectedMs > current.durationMs + 250L) {
+            val updated = current.copy(durationMs = detectedMs, updatedAt = System.currentTimeMillis())
+            _currentProject.value = updated
+            scheduleAutosave(updated)
+        }
     }
 
     fun seekTo(ms: Long) {
@@ -702,7 +713,8 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
                         words = second,
                         animation = seg.animation,
                         animationDurationMs = seg.animationDurationMs,
-                        animationDirection = seg.animationDirection
+                        animationDirection = seg.animationDirection,
+                        animationSpeed = seg.animationSpeed
                     )
                 )
             }
@@ -712,15 +724,16 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
 
     fun mergeSegmentWithNext(wordId: String) {
         pushSnapshotAndApply { project ->
-            val segs = project.segments.toMutableList()
+            val segs = project.segments.sortedBy { it.start }.toMutableList()
             val idx = segs.indexOfFirst { s -> s.words.any { it.id == wordId } }
             if (idx == -1 || idx >= segs.lastIndex) return@pushSnapshotAndApply project
             val a = segs[idx]
             val b = segs[idx + 1]
             val combined = (a.words + b.words).sortedBy { it.start }
+            if (combined.isEmpty()) return@pushSnapshotAndApply project
             segs[idx] = a.copy(start = combined.first().start, end = combined.last().end, words = combined)
             segs.removeAt(idx + 1)
-            project.copy(segments = segs)
+            project.copy(segments = segs.sortedBy { it.start })
         }
     }
 
@@ -730,6 +743,7 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
         val tokens = clean.split(Regex("\\s+")).filter { it.isNotBlank() }
         if (tokens.isEmpty()) return
         val start = _playbackMs.value.coerceAtLeast(0L)
+        val g = _currentProject.value?.globalStyle ?: Style()
         val maxDur = _currentProject.value?.durationMs?.takeIf { it > 0L } ?: (start + 2400L)
         val desiredDur = (tokens.size * 420L).coerceIn(1000L, 4000L)
         val end = (start + desiredDur).coerceAtMost(maxDur).coerceAtLeast(start + 300L)
@@ -741,9 +755,17 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
             cursor = we
             Word(text = token, start = ws, end = we)
         }
-        val anim = _currentProject.value?.globalStyle?.animation ?: CaptionAnimation.SMOOTH_RISE
+        val anim = g.animation ?: CaptionAnimation.SMOOTH_RISE
         pushSnapshotAndApply { project ->
-            val seg = Segment(start = words.first().start, end = words.last().end, words = words, animation = anim)
+            val seg = Segment(
+                start = words.first().start,
+                end = words.last().end,
+                words = words,
+                animation = anim,
+                animationDurationMs = g.animationDurationMs.coerceIn(1L, 10_000L),
+                animationDirection = g.animationDirection,
+                animationSpeed = g.animationSpeed.coerceIn(0.25f, 4.0f)
+            )
             project.copy(segments = sanitizeSegmentTimings(project.segments + seg, project.durationMs))
         }
     }
@@ -758,20 +780,20 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
 
     fun updateSegmentTimingLive(segmentId: String, newStartMs: Long, newEndMs: Long) {
         val current = _currentProject.value ?: return
-        val maxDur = current.durationMs.coerceAtLeast(1000L)
-        val safeStart = newStartMs.coerceIn(0L, maxDur - 200L)
-        val safeEnd = newEndMs.coerceIn(safeStart + 200L, maxDur)
+        val maxDur = current.durationMs.coerceAtLeast(250L)
+        val safeStart = newStartMs.coerceIn(0L, (maxDur - 200L).coerceAtLeast(0L))
+        val safeEnd = newEndMs.coerceIn(safeStart + 200L, maxDur.coerceAtLeast(safeStart + 200L))
         val updatedSegments = current.segments.map { seg ->
             if (seg.id != segmentId || seg.words.isEmpty()) return@map seg
             val count = seg.words.size
-            val span = (safeEnd - safeStart).coerceAtLeast(count * 60L)
-            val step = (span / count).coerceAtLeast(60L)
+            val span = (safeEnd - safeStart).coerceAtLeast(count * 40L)
+            val step = (span / count).coerceAtLeast(40L)
             var cursor = safeStart
             val words = seg.words.mapIndexed { idx, w ->
                 val ws = cursor
                 val we = if (idx == count - 1) safeEnd else (ws + step).coerceAtMost(safeEnd)
                 cursor = we
-                w.copy(start = ws, end = we.coerceAtLeast(ws + 60L))
+                w.copy(start = ws, end = we.coerceAtLeast(ws + 40L))
             }
             seg.copy(start = safeStart, end = safeEnd, words = words)
         }.sortedBy { it.start }
@@ -895,7 +917,8 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
             words = secondWords,
             animation = target.animation,
             animationDurationMs = target.animationDurationMs,
-            animationDirection = target.animationDirection
+            animationDirection = target.animationDirection,
+            animationSpeed = target.animationSpeed
         )
 
         pushSnapshotAndApply { project ->
@@ -1057,9 +1080,17 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
         val current = _currentProject.value ?: return
         val flatWords = current.segments.flatMap { it.words }
         if (flatWords.isEmpty()) return
+        val g = current.globalStyle
         val repaired = transcriptionService.sanitizeTimestamps(flatWords, current.durationMs)
         val resegmented = sanitizeSegmentTimings(
-            transcriptionService.buildSegments(repaired),
+            transcriptionService.buildSegments(repaired).map { seg ->
+                seg.copy(
+                    animation = g.animation ?: seg.animation,
+                    animationDurationMs = g.animationDurationMs.coerceIn(1L, 10_000L),
+                    animationDirection = g.animationDirection,
+                    animationSpeed = g.animationSpeed.coerceIn(0.25f, 4.0f)
+                )
+            },
             current.durationMs
         )
         pushSnapshotAndApply { it.copy(segments = resegmented) }
@@ -1069,21 +1100,25 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
     fun applyAnimationToAllSegments(
         animation: CaptionAnimation,
         durationMs: Long,
-        direction: com.example.data.model.CaptionAnimationDirection = com.example.data.model.CaptionAnimationDirection.DEFAULT
+        direction: com.example.data.model.CaptionAnimationDirection = com.example.data.model.CaptionAnimationDirection.DEFAULT,
+        speed: Float = _currentProject.value?.globalStyle?.animationSpeed ?: 1f
     ) {
-        val clampedDur = durationMs.coerceIn(120L, 10_000L)
+        val clampedDur = durationMs.coerceIn(1L, 10_000L)
+        val clampedSpeed = speed.coerceIn(0.25f, 4.0f)
         pushSnapshotAndApply { project ->
             project.copy(
                 globalStyle = project.globalStyle.copy(
                     animation = animation,
                     animationDurationMs = clampedDur,
-                    animationDirection = direction
+                    animationDirection = direction,
+                    animationSpeed = clampedSpeed
                 ),
                 segments = project.segments.map { seg ->
                     seg.copy(
                         animation = animation,
                         animationDurationMs = clampedDur,
                         animationDirection = direction,
+                        animationSpeed = clampedSpeed,
                         // Clear stale per-word animation copies so ALL words (normal & highlighted) stay in sync
                         words = seg.words.map { w ->
                             w.style?.let { st ->
@@ -1091,7 +1126,8 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
                                     style = st.copy(
                                         animation = null,
                                         animationDurationMs = clampedDur,
-                                        animationDirection = direction
+                                        animationDirection = direction,
+                                        animationSpeed = clampedSpeed
                                     )
                                 )
                             } ?: w

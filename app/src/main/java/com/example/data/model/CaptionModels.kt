@@ -92,7 +92,8 @@ data class Style(
     val rotationLocked: Boolean = false,
     val animation: CaptionAnimation? = null,
     val animationDurationMs: Long = 380L,
-    val animationDirection: CaptionAnimationDirection = CaptionAnimationDirection.DEFAULT
+    val animationDirection: CaptionAnimationDirection = CaptionAnimationDirection.DEFAULT,
+    val animationSpeed: Float = 1f
 ) {
     val hasGradient: Boolean
         get() = !gradientStart.isNullOrBlank() && !gradientEnd.isNullOrBlank()
@@ -119,7 +120,8 @@ data class Segment(
     val words: List<Word>,
     val animation: CaptionAnimation = CaptionAnimation.NONE,
     val animationDurationMs: Long = 320L,
-    val animationDirection: CaptionAnimationDirection = CaptionAnimationDirection.DEFAULT
+    val animationDirection: CaptionAnimationDirection = CaptionAnimationDirection.DEFAULT,
+    val animationSpeed: Float = 1f
 )
 
 data class Project(

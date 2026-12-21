@@ -174,7 +174,7 @@ fun EditorScreen(
     onSetGlobalRotationImmediate: (Float) -> Unit,
     onToggleRotationLock: () -> Unit,
     onResetRotation: () -> Unit,
-    onApplyAnimationAll: (CaptionAnimation, Long, CaptionAnimationDirection) -> Unit,
+    onApplyAnimationAll: (CaptionAnimation, Long, CaptionAnimationDirection, Float) -> Unit,
     onImportSrt: () -> Unit,
     onAutoHighlight: () -> Unit,
     onRebalanceSegments: () -> Unit,
@@ -188,7 +188,8 @@ fun EditorScreen(
     onStartExport: (ExportFormat) -> Unit,
     onCancelExport: () -> Unit,
     onResetExportState: () -> Unit,
-    onShareExport: (ExportResult) -> Unit
+    onShareExport: (ExportResult) -> Unit,
+    onDurationDetected: (Long) -> Unit = {}
 ) {
     var activeTab by remember { mutableStateOf<StudioTab?>(null) }
     var previewWeight by remember { mutableFloatStateOf(0.46f) } // draggable split 0.34f..0.76f
@@ -371,6 +372,7 @@ fun EditorScreen(
                         onSetPlaying(false)
                         onSeekTo(0L)
                     },
+                    onDurationDetected = onDurationDetected,
                     modifier = Modifier.fillMaxSize()
                 )
                 CaptionOverlay(
@@ -387,10 +389,13 @@ fun EditorScreen(
                 )
             }
 
-            // Quick Center-Text badge (bottom-start of preview stage) when not fullscreen
-            if (!isFullscreen && project.segments.isNotEmpty()) {
+            // Quick Center-Text badge only when a caption is visible under the playhead
+            val hasActiveCue = project.segments.any { playbackMs in it.start..it.end }
+            if (!isFullscreen && hasActiveCue) {
+                val isDefaultPos = kotlin.math.abs(project.boxOffsetX) < 0.01f &&
+                    kotlin.math.abs(project.boxOffsetY - CaptionPosition.BOTTOM.offsetY) < 0.01f
                 Text(
-                    text = if (project.boxOffsetX == 0f && project.boxOffsetY == CaptionPosition.BOTTOM.offsetY) {
+                    text = if (isDefaultPos) {
                         "Drag anywhere to move"
                     } else {
                         "Center text"
@@ -728,8 +733,9 @@ fun EditorScreen(
                         currentAnimation = project.globalStyle.animation ?: CaptionAnimation.NONE,
                         currentDirection = project.globalStyle.animationDirection,
                         durationMs = project.globalStyle.animationDurationMs,
-                        onSelectAnimation = { anim, dur, dir ->
-                            onApplyAnimationAll(anim, dur, dir)
+                        speedMultiplier = project.globalStyle.animationSpeed,
+                        onSelectAnimation = { anim, dur, dir, spd ->
+                            onApplyAnimationAll(anim, dur, dir, spd)
                         },
                         onPreviewAnimation = {
                             val start = selectedSegment?.start ?: project.segments.firstOrNull()?.start ?: 0L

@@ -86,12 +86,9 @@ fun CaptionOverlay(
     modifier: Modifier = Modifier
 ) {
     val activeSegment = project.segments.firstOrNull { playbackMs in it.start..it.end }
-        ?: if (showBoundingBox) {
-            project.segments.firstOrNull { seg -> seg.words.any { it.id in selectedWordIds } }
-                ?: project.segments.firstOrNull()
-        } else null
+        ?: return
 
-    if (activeSegment == null || activeSegment.words.isEmpty()) return
+    if (activeSegment.words.isEmpty()) return
 
     val density = LocalDensity.current
     val latestOffsetX by rememberUpdatedState(project.boxOffsetX)
@@ -188,24 +185,24 @@ fun CaptionOverlay(
             project.globalStyle.animationDirection
         }
         val elapsed = (playbackMs - activeSegment.start).coerceAtLeast(0L)
-        val segDur = activeSegment.animationDurationMs.coerceIn(120L, 10_000L).toFloat()
+        val segSpeed = activeSegment.animationSpeed.coerceIn(0.25f, 4.0f)
+        val segDur = (activeSegment.animationDurationMs.coerceIn(1L, 10_000L) / segSpeed).coerceAtLeast(1f)
         val isPlayingSeg = playbackMs in activeSegment.start..activeSegment.end
-        val p = if (isPlayingSeg) (elapsed / segDur).coerceIn(0f, 1f) else 1f
 
         val totalChars = activeSegment.words.sumOf { it.visibleText.length }.coerceAtLeast(1)
         val visibleChars = if (segAnim == CaptionAnimation.TYPEWRITER && isPlayingSeg) {
-            val twSpan = (activeSegment.end - activeSegment.start).coerceAtLeast(200L).toFloat()
-            val twProg = (elapsed / minOf(segDur, twSpan)).coerceIn(0f, 1f)
+            val twSpan = (activeSegment.end - activeSegment.start).coerceAtLeast(100L).toFloat()
+            val twProg = (elapsed / minOf(segDur, twSpan).coerceAtLeast(1f)).coerceIn(0f, 1f)
             (twProg * totalChars).toInt()
         } else totalChars
 
-        val wavePhase = if (isPlayingSeg) (elapsed / 260f) else 0f
+        val wavePhase = if (isPlayingSeg) (elapsed / 260f) * segSpeed else 0f
 
         // Detect whether words have distinct timestamps; otherwise stagger them smoothly word-by-word
         val hasDistinctWordTimes = activeSegment.words.size <= 1 ||
             (activeSegment.words.last().start - activeSegment.words.first().start) >= 80L
         val autoStaggerMs = ((activeSegment.end - activeSegment.start) /
-            activeSegment.words.size.coerceAtLeast(1)).coerceIn(120L, 420L)
+            activeSegment.words.size.coerceAtLeast(1)).coerceIn(40L, 420L)
 
         Box(
             modifier = Modifier
@@ -274,19 +271,22 @@ fun CaptionOverlay(
                             }
                             val wElapsed = playbackMs - rawWordStart
                             val hasCustomWordAnim = st.animation != null && st.animation != CaptionAnimation.NONE
-                            val wDur = (if (hasCustomWordAnim) st.animationDurationMs else activeSegment.animationDurationMs)
-                                .coerceIn(120L, 10_000L).toFloat()
+                            val wSpeed = (if (hasCustomWordAnim) st.animationSpeed else activeSegment.animationSpeed)
+                                .coerceIn(0.25f, 4.0f)
+                            val wDurRaw = (if (hasCustomWordAnim) st.animationDurationMs else activeSegment.animationDurationMs)
+                                .coerceIn(1L, 10_000L).toFloat()
+                            val wDur = (wDurRaw / wSpeed).coerceAtLeast(1f)
 
-                            // When parked/editing outside playback range, show all words crisply at 100%
+                            // Instant 1ms snap shows 1f cleanly without division issues or NaN
                             val wp = if (!isPlayingSeg || wordAnim == CaptionAnimation.NONE) {
                                 1f
                             } else if (wElapsed < 0L) {
                                 0f
                             } else {
-                                (wElapsed / wDur).coerceIn(0f, 1f)
+                                (wElapsed.toFloat() / wDur).let { if (it.isNaN()) 1f else it.coerceIn(0f, 1f) }
                             }
                             val wordVisible = !isPlayingSeg || wordAnim == CaptionAnimation.NONE || wElapsed >= 0L
-                            val wTimeSec = wElapsed.coerceAtLeast(0L) / 1000f
+                            val wTimeSec = (wElapsed.coerceAtLeast(0L) / 1000f) * wSpeed
 
                             // Base smooth rightward sweep for the "Right →" version of EVERY animation
                             val rightGlideX = if (isRightDir && wordAnim != CaptionAnimation.NONE && isPlayingSeg) {

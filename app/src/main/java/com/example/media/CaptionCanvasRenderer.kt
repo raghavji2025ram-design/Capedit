@@ -59,14 +59,14 @@ object CaptionCanvasRenderer {
         } else {
             project.globalStyle.animationDirection
         }
-        val segDur = segment.animationDurationMs.coerceIn(120L, 10_000L).toFloat()
-        val segProgress = (segElapsed.toFloat() / segDur).coerceIn(0f, 1f)
-        val wavePhase = segElapsed / 260f
+        val segSpeed = segment.animationSpeed.coerceIn(0.25f, 4.0f)
+        val segDur = (segment.animationDurationMs.coerceIn(1L, 10_000L) / segSpeed).coerceAtLeast(1f)
+        val wavePhase = (segElapsed / 260f) * segSpeed
 
         val hasDistinctWordTimes = segment.words.size <= 1 ||
             (segment.words.last().start - segment.words.first().start) >= 80L
         val autoStaggerMs = ((segment.end - segment.start) /
-            segment.words.size.coerceAtLeast(1)).coerceIn(120L, 420L)
+            segment.words.size.coerceAtLeast(1)).coerceIn(40L, 420L)
 
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         val measuredWords = segment.words.mapIndexed { idx, w ->
@@ -78,8 +78,8 @@ object CaptionCanvasRenderer {
             var display = w.visibleText
             if (segAnim == CaptionAnimation.TYPEWRITER) {
                 val totalChars = segment.words.sumOf { it.visibleText.length }.coerceAtLeast(1)
-                val twSpan = (segment.end - segment.start).coerceAtLeast(200L).toFloat()
-                val twProg = (segElapsed / minOf(segDur, twSpan)).coerceIn(0f, 1f)
+                val twSpan = (segment.end - segment.start).coerceAtLeast(100L).toFloat()
+                val twProg = (segElapsed / minOf(segDur, twSpan).coerceAtLeast(1f)).coerceIn(0f, 1f)
                 val visibleChars = (twProg * totalChars).toInt()
                 val charsBefore = segment.words.take(idx).sumOf { it.visibleText.length }
                 val allowed = (visibleChars - charsBefore).coerceIn(0, display.length)
@@ -161,11 +161,16 @@ object CaptionCanvasRenderer {
                 }
                 val wordElapsed = timeMs - rawWordStart
                 val hasCustomWordAnim = st.animation != null && st.animation != CaptionAnimation.NONE
-                val wordDur = (if (hasCustomWordAnim) st.animationDurationMs else segment.animationDurationMs)
-                    .coerceIn(120L, 10_000L).toFloat()
+                val wSpeed = (if (hasCustomWordAnim) st.animationSpeed else segment.animationSpeed)
+                    .coerceIn(0.25f, 4.0f)
+                val wordDurRaw = (if (hasCustomWordAnim) st.animationDurationMs else segment.animationDurationMs)
+                    .coerceIn(1L, 10_000L).toFloat()
+                val wordDur = (wordDurRaw / wSpeed).coerceAtLeast(1f)
                 val wordVisible = wordAnim == CaptionAnimation.NONE || wordElapsed >= 0L
-                val wordProgress = if (wordAnim == CaptionAnimation.NONE) 1f else if (!wordVisible) 0f else (wordElapsed / wordDur).coerceIn(0f, 1f)
-                val wordTimeSec = wordElapsed.coerceAtLeast(0L) / 1000f
+                val wordProgress = if (wordAnim == CaptionAnimation.NONE) 1f else if (!wordVisible) 0f else {
+                    (wordElapsed.toFloat() / wordDur).let { if (it.isNaN()) 1f else it.coerceIn(0f, 1f) }
+                }
+                val wordTimeSec = (wordElapsed.coerceAtLeast(0L) / 1000f) * wSpeed
 
                 if (!wordVisible) {
                     globalWordIdx++

@@ -27,16 +27,22 @@ fun VideoPlayerSurface(
     onSeekConsumed: () -> Unit,
     onPositionUpdate: (Long) -> Unit,
     onPlaybackCompleted: () -> Unit,
+    onDurationDetected: (Long) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val currentOnPos by rememberUpdatedState(onPositionUpdate)
     val currentOnComplete by rememberUpdatedState(onPlaybackCompleted)
+    val currentOnDuration by rememberUpdatedState(onDurationDetected)
+    val currentOnSeekConsumed by rememberUpdatedState(onSeekConsumed)
     val currentIsPlaying by rememberUpdatedState(isPlaying)
+    val currentSeekRequestMs by rememberUpdatedState(seekRequestMs)
 
     var mediaPlayer by remember(videoPath) { mutableStateOf<MediaPlayer?>(null) }
     var activeSurface by remember(videoPath) { mutableStateOf<Surface?>(null) }
     var isPrepared by remember(videoPath) { mutableStateOf(false) }
     var isReleased by remember(videoPath) { mutableStateOf(false) }
+    var preparedVideoW by remember(videoPath) { mutableStateOf(0) }
+    var preparedVideoH by remember(videoPath) { mutableStateOf(0) }
 
     fun releasePlayerSafely() {
         if (isReleased) return
@@ -69,7 +75,7 @@ fun VideoPlayerSurface(
     }
 
     LaunchedEffect(seekRequestMs, isPrepared) {
-        val target = seekRequestMs ?: return@LaunchedEffect
+        val target = (seekRequestMs ?: return@LaunchedEffect).coerceAtLeast(0L)
         val player = mediaPlayer ?: return@LaunchedEffect
         if (!isPrepared || isReleased) return@LaunchedEffect
         runCatching {
@@ -78,8 +84,9 @@ fun VideoPlayerSurface(
             } else {
                 player.seekTo(target.toInt())
             }
+            currentOnPos(target)
         }
-        onSeekConsumed()
+        currentOnSeekConsumed()
     }
 
     LaunchedEffect(isPlaying, isPrepared) {
@@ -87,7 +94,8 @@ fun VideoPlayerSurface(
             val player = mediaPlayer ?: break
             runCatching {
                 if (player.isPlaying) {
-                    currentOnPos(player.currentPosition.toLong())
+                    val pos = player.currentPosition.toLong().coerceAtLeast(0L)
+                    currentOnPos(pos)
                 }
             }
             delay(33L)
@@ -126,8 +134,26 @@ fun VideoPlayerSurface(
                                 setOnPreparedListener { prepared ->
                                     if (isReleased) return@setOnPreparedListener
                                     isPrepared = true
-                                    updateTextureScale(tv, prepared.videoWidth, prepared.videoHeight)
-                                    runCatching { prepared.seekTo(1) }
+                                    preparedVideoW = prepared.videoWidth
+                                    preparedVideoH = prepared.videoHeight
+                                    updateTextureScale(tv, preparedVideoW, preparedVideoH)
+                                    val dur = runCatching { prepared.duration.toLong() }.getOrDefault(0L)
+                                    if (dur > 0L) currentOnDuration(dur)
+                                    val pendingSeek = currentSeekRequestMs
+                                    if (pendingSeek != null) {
+                                        val safeSeek = pendingSeek.coerceIn(0L, if (dur > 0L) dur else Long.MAX_VALUE)
+                                        runCatching {
+                                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                                prepared.seekTo(safeSeek, MediaPlayer.SEEK_CLOSEST)
+                                            } else {
+                                                prepared.seekTo(safeSeek.toInt())
+                                            }
+                                            currentOnPos(safeSeek)
+                                        }
+                                        currentOnSeekConsumed()
+                                    } else {
+                                        runCatching { prepared.seekTo(1) }
+                                    }
                                     if (currentIsPlaying) {
                                         runCatching { prepared.start() }
                                     }
@@ -150,9 +176,8 @@ fun VideoPlayerSurface(
                         width: Int,
                         height: Int
                     ) {
-                        val mp = mediaPlayer ?: return
-                        if (isPrepared && !isReleased) {
-                            updateTextureScale(tv, mp.videoWidth, mp.videoHeight)
+                        if (isPrepared && !isReleased && preparedVideoW > 0 && preparedVideoH > 0) {
+                            updateTextureScale(tv, preparedVideoW, preparedVideoH)
                         }
                     }
 

@@ -161,10 +161,11 @@ object CaptionExporter {
             val rotTag = if (kotlin.math.abs(assRot) > 0.1f) String.format(Locale.US, "\\frz%.1f", assRot) else ""
             val blurTag = if (g.glow) String.format(Locale.US, "\\blur%.1f", 3.5f * g.glowIntensity.coerceIn(0.2f, 1.5f)) else ""
             val isRightDir = seg.animationDirection == com.example.data.model.CaptionAnimationDirection.RIGHT
-            val animDur = seg.animationDurationMs.coerceIn(100L, 10_000L)
+            val speed = seg.animationSpeed.coerceIn(0.25f, 4.0f)
+            val animDur = (seg.animationDurationMs.coerceIn(1L, 10_000L) / speed).toLong().coerceIn(1L, 40_000L)
             val animTag = when {
                 isRightDir && seg.animation != CaptionAnimation.NONE ->
-                    "\\move(${posX - 86},$posY,$posX,$posY,0,$animDur)\\fad(${(animDur / 3).coerceAtLeast(80L)},180)"
+                    "\\move(${posX - 86},$posY,$posX,$posY,0,$animDur)\\fad(${(animDur / 3).coerceAtLeast(1L)},180)"
                 seg.animation == CaptionAnimation.FADE || seg.animation == CaptionAnimation.SPARKLE_FADE ->
                     "\\pos($posX,$posY)\\fad($animDur,220)"
                 seg.animation == CaptionAnimation.BLUR_REVEAL ->
@@ -172,21 +173,21 @@ object CaptionExporter {
                 seg.animation == CaptionAnimation.POP_IN ->
                     "\\pos($posX,$posY)\\fscx60\\fscy60\\t(0,$animDur,\\fscx100\\fscy100)"
                 seg.animation == CaptionAnimation.SOFT_ZOOM ->
-                    "\\pos($posX,$posY)\\fscx86\\fscy86\\fad(${(animDur / 2).coerceAtLeast(80L)},0)\\t(0,$animDur,\\fscx100\\fscy100)"
+                    "\\pos($posX,$posY)\\fscx86\\fscy86\\fad(${(animDur / 2).coerceAtLeast(1L)},0)\\t(0,$animDur,\\fscx100\\fscy100)"
                 seg.animation == CaptionAnimation.CINEMATIC_ZOOM ->
-                    "\\pos($posX,$posY)\\fscx92\\fscy92\\fad(${(animDur / 3).coerceAtLeast(100L)},180)\\t(0,$animDur,\\fscx108\\fscy108)"
+                    "\\pos($posX,$posY)\\fscx92\\fscy92\\fad(${(animDur / 3).coerceAtLeast(1L)},180)\\t(0,$animDur,\\fscx108\\fscy108)"
                 seg.animation == CaptionAnimation.SMOOTH_RISE || seg.animation == CaptionAnimation.SLIDE_UP ->
-                    "\\move($posX,${posY + 42},$posX,$posY,0,$animDur)\\fad(${(animDur / 2).coerceAtLeast(80L)},0)"
+                    "\\move($posX,${posY + 42},$posX,$posY,0,$animDur)\\fad(${(animDur / 2).coerceAtLeast(1L)},0)"
                 seg.animation == CaptionAnimation.SLIDE_LEFT ->
-                    "\\move(${posX + 90},$posY,$posX,$posY,0,$animDur)\\fad(${(animDur / 3).coerceAtLeast(80L)},0)"
+                    "\\move(${posX + 90},$posY,$posX,$posY,0,$animDur)\\fad(${(animDur / 3).coerceAtLeast(1L)},0)"
                 seg.animation == CaptionAnimation.FLOAT_DRIFT ->
-                    "\\move($posX,${posY + 18},$posX,${posY - 12},0,$animDur)\\fad(280,180)"
+                    "\\move($posX,${posY + 18},$posX,${posY - 12},0,$animDur)\\fad(${(animDur / 2).coerceAtLeast(1L)},180)"
                 seg.animation == CaptionAnimation.GLOW_PULSE ->
-                    "\\pos($posX,$posY)\\blur5\\t(0,${(animDur / 2).coerceAtLeast(120L)},\\blur10)\\t(${(animDur / 2).coerceAtLeast(120L)},$animDur,\\blur4)"
+                    "\\pos($posX,$posY)\\blur5\\t(0,${(animDur / 2).coerceAtLeast(1L)},\\blur10)\\t(${(animDur / 2).coerceAtLeast(1L)},$animDur,\\blur4)"
                 seg.animation == CaptionAnimation.HEARTBEAT ->
-                    "\\pos($posX,$posY)\\fscx100\\fscy100\\t(0,${(animDur / 4).coerceAtLeast(80L)},\\fscx112\\fscy112)\\t(${(animDur / 4).coerceAtLeast(80L)},${(animDur / 2).coerceAtLeast(160L)},\\fscx100\\fscy100)"
+                    "\\pos($posX,$posY)\\fscx100\\fscy100\\t(0,${(animDur / 4).coerceAtLeast(1L)},\\fscx112\\fscy112)\\t(${(animDur / 4).coerceAtLeast(1L)},${(animDur / 2).coerceAtLeast(2L)},\\fscx100\\fscy100)"
                 seg.animation == CaptionAnimation.GLITCH_SNAP ->
-                    "\\pos($posX,$posY)\\fscx116\\fscy92\\t(0,${(animDur / 3).coerceAtLeast(60L)},\\fscx96\\fscy104)\\t(${(animDur / 3).coerceAtLeast(60L)},$animDur,\\fscx100\\fscy100)"
+                    "\\pos($posX,$posY)\\fscx116\\fscy92\\t(0,${(animDur / 3).coerceAtLeast(1L)},\\fscx96\\fscy104)\\t(${(animDur / 3).coerceAtLeast(1L)},$animDur,\\fscx100\\fscy100)"
                 else -> "\\pos($posX,$posY)"
             }
             val lineText = buildString {

@@ -337,9 +337,9 @@ fun GlobalStyleSheet(
                             modifier = Modifier.width(60.dp)
                         )
                         Slider(
-                            value = g.animationDurationMs.toFloat().coerceIn(150f, 10000f),
-                            onValueChange = { ms -> onApplyAnimationAll(currentAnim, ms.toLong()) },
-                            valueRange = 150f..10000f,
+                            value = g.animationDurationMs.toFloat().coerceIn(1f, 10000f),
+                            onValueChange = { ms -> onApplyAnimationAll(currentAnim, ms.toLong().coerceIn(1L, 10000L)) },
+                            valueRange = 1f..10000f,
                             modifier = Modifier.weight(1f),
                             colors = SliderDefaults.colors(
                                 thumbColor = CapTextPrimary,

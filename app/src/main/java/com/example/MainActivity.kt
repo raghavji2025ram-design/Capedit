@@ -258,7 +258,8 @@ class MainActivity : ComponentActivity() {
                                 onStartExport = viewModel::startExport,
                                 onCancelExport = viewModel::cancelExport,
                                 onResetExportState = viewModel::resetExportState,
-                                onShareExport = viewModel::shareExportResult
+                                onShareExport = viewModel::shareExportResult,
+                                onDurationDetected = viewModel::syncProjectDurationIfNeeded
                             )
                         }
                     }

@@ -7,7 +7,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -57,19 +56,24 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -135,6 +139,11 @@ fun CaptionTimeline(
 
     // Contextual action bar appears ONLY after user explicitly taps a caption block
     var activeActionSegmentId by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(segments) {
+        if (activeActionSegmentId != null && segments.none { it.id == activeActionSegmentId }) {
+            activeActionSegmentId = null
+        }
+    }
     val activeActionSegment = segments.firstOrNull { it.id == activeActionSegmentId }
     val showContextualActions = activeActionSegment != null
 
@@ -142,7 +151,7 @@ fun CaptionTimeline(
     var filmstripFrames by remember(videoPath) { mutableStateOf<List<Bitmap>>(emptyList()) }
     LaunchedEffect(videoPath, safeDurationMs) {
         if (videoPath.isNotBlank()) {
-            val targetCount = (safeDurationMs / 1500L).toInt().coerceIn(8, 18)
+            val targetCount = (safeDurationMs / 1500L).toInt().coerceIn(8, 24)
             filmstripFrames = AudioExtractor.loadVideoFilmstrip(
                 videoPath = videoPath,
                 durationMs = safeDurationMs,
@@ -151,6 +160,9 @@ fun CaptionTimeline(
                 thumbHeight = 120
             )
         }
+    }
+    val filmstripBitmaps = remember(filmstripFrames) {
+        filmstripFrames.map { it.asImageBitmap() }
     }
 
     val haptics = LocalHapticFeedback.current
@@ -181,12 +193,18 @@ fun CaptionTimeline(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(
                     onClick = {
-                        val prev = segments.lastOrNull { it.start < playbackMs - 300L }
-                        if (prev != null) {
-                            onSelectSegment(prev)
-                            onSeekTo(prev.start)
+                        val currentCue = segments.firstOrNull { playbackMs in (it.start + 350L)..it.end }
+                        if (currentCue != null) {
+                            onSelectSegment(currentCue)
+                            onSeekTo(currentCue.start)
                         } else {
-                            onSeekTo(0L)
+                            val prev = segments.lastOrNull { it.start < playbackMs - 300L }
+                            if (prev != null) {
+                                onSelectSegment(prev)
+                                onSeekTo(prev.start)
+                            } else {
+                                onSeekTo(0L)
+                            }
                         }
                     }
                 ) {
@@ -419,24 +437,36 @@ fun CaptionTimeline(
                 .height(126.dp)
                 .background(CapBackground)
                 .border(0.5.dp, CapDivider)
-                .pointerInput(Unit) {
-                    detectTapGestures {
+                .pointerInput(pxPerSecDp) {
+                    val pxPerMs = with(density) { pxPerSecDp.dp.toPx() } / 1000f
+                    detectTapGestures { offset ->
                         if (activeActionSegmentId != null) {
                             activeActionSegmentId = null
                             onClearSelection()
+                        } else {
+                            val center = size.width / 2f
+                            val deltaMs = ((offset.x - center) / pxPerMs.coerceAtLeast(0.001f)).toLong()
+                            val target = (latestPlaybackMs + deltaMs).coerceIn(0L, latestDurationMs)
+                            latestOnSeek(target)
                         }
                     }
                 }
                 .pointerInput(pxPerSecDp) {
                     val pxPerMs = with(density) { pxPerSecDp.dp.toPx() } / 1000f
-                    detectHorizontalDragGestures { change, dragAmount ->
-                        if (draggingSegmentId == null) {
-                            change.consume()
-                            val deltaMs = (-dragAmount / pxPerMs.coerceAtLeast(0.001f)).toLong()
-                            val target = (latestPlaybackMs + deltaMs).coerceIn(0L, latestDurationMs)
-                            latestOnSeek(target)
+                    var scrubBaseMs = 0f
+                    detectHorizontalDragGestures(
+                        onDragStart = {
+                            scrubBaseMs = latestPlaybackMs.toFloat()
+                        },
+                        onHorizontalDrag = { change, dragAmount ->
+                            if (draggingSegmentId == null) {
+                                change.consume()
+                                scrubBaseMs = (scrubBaseMs - dragAmount / pxPerMs.coerceAtLeast(0.001f))
+                                    .coerceIn(0f, latestDurationMs.toFloat())
+                                latestOnSeek(scrubBaseMs.toLong())
+                            }
                         }
-                    }
+                    )
                 }
                 .testTag("caption_timeline_track")
         ) {
@@ -521,54 +551,83 @@ fun CaptionTimeline(
                 lt += labelStepMs
             }
 
-            // ---- Video Filmstrip Track (real extracted video thumbnails across 0..durationMs) ----
-            val filmTopDp = 24.dp
-            val filmHeightDp = 38.dp
+            // ---- Video Filmstrip Track (Viewport-clipped Canvas — never cuts off mid-timeline!) ----
+            val filmTopPx = with(density) { 24.dp.toPx() }
+            val filmHeightPx = with(density) { 38.dp.toPx() }
+            val cornerPx = with(density) { 6.dp.toPx() }
+            val thumbSlotWidthPx = with(density) { 32.dp.toPx() }.coerceAtLeast(1f)
             val filmStartPx = centerPx + (0L - playbackMs) * pxPerMs
-            val filmWidthPx = (safeDurationMs * pxPerMs).coerceAtLeast(with(density) { 40.dp.toPx() })
-            val filmWidthDp = with(density) { filmWidthPx.toDp() }
-            val thumbSlotWidthDp = 32.dp
-            val thumbSlotWidthPx = with(density) { thumbSlotWidthDp.toPx() }.coerceAtLeast(1f)
-            val totalSlots = ceil(filmWidthPx / thumbSlotWidthPx).toInt().coerceAtLeast(1)
+            val filmTotalWidthPx = (safeDurationMs * pxPerMs).coerceAtLeast(with(density) { 40.dp.toPx() })
+            val filmEndPx = filmStartPx + filmTotalWidthPx
 
-            Box(
+            Canvas(
                 modifier = Modifier
-                    .offset { IntOffset(filmStartPx.roundToInt(), with(density) { filmTopDp.roundToPx() }) }
-                    .width(filmWidthDp)
-                    .height(filmHeightDp)
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(Color(0xFF13261E))
-                    .border(1.dp, CapDivider.copy(alpha = 0.85f), RoundedCornerShape(6.dp))
+                    .fillMaxSize()
                     .testTag("timeline_video_filmstrip")
             ) {
-                if (filmstripFrames.isNotEmpty()) {
-                    for (slotIdx in 0 until totalSlots) {
-                        val slotX = slotIdx * thumbSlotWidthPx
-                        if (filmStartPx + slotX + thumbSlotWidthPx < -16f || filmStartPx + slotX > viewWidthPx + 16f) continue
-                        val frac = (slotIdx.toFloat() / totalSlots.coerceAtLeast(1)).coerceIn(0f, 0.999f)
-                        val frameIdx = (frac * filmstripFrames.size).toInt().coerceIn(0, filmstripFrames.lastIndex)
-                        Image(
-                            bitmap = filmstripFrames[frameIdx].asImageBitmap(),
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .offset { IntOffset(slotX.roundToInt(), 0) }
-                                .width(thumbSlotWidthDp + 0.5.dp)
-                                .fillMaxHeight()
+                val drawLeft = filmStartPx.coerceAtLeast(0f)
+                val drawRight = filmEndPx.coerceAtMost(size.width)
+                if (drawRight > drawLeft) {
+                    val clipLeft = filmStartPx.coerceAtLeast(-cornerPx * 2f)
+                    val clipRight = filmEndPx.coerceAtMost(size.width + cornerPx * 2f)
+                    val trackPath = Path().apply {
+                        addRoundRect(
+                            RoundRect(
+                                left = clipLeft,
+                                top = filmTopPx,
+                                right = clipRight,
+                                bottom = filmTopPx + filmHeightPx,
+                                cornerRadius = CornerRadius(cornerPx, cornerPx)
+                            )
                         )
                     }
-                } else {
-                    Text(
-                        text = "VIDEO",
-                        fontFamily = JetBrainsMonoFontFamily,
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = CapTextTimestamp,
-                        modifier = Modifier
-                            .align(Alignment.CenterStart)
-                            .padding(start = 8.dp)
+                    clipPath(trackPath) {
+                        drawRect(
+                            color = Color(0xFF13261E),
+                            topLeft = Offset(drawLeft, filmTopPx),
+                            size = Size(drawRight - drawLeft, filmHeightPx)
+                        )
+                        if (filmstripBitmaps.isNotEmpty()) {
+                            val totalSlots = ceil(filmTotalWidthPx / thumbSlotWidthPx).toInt().coerceAtLeast(1)
+                            val firstSlot = floor(((drawLeft - filmStartPx) / thumbSlotWidthPx).toDouble()).toInt().coerceIn(0, totalSlots - 1)
+                            val lastSlot = ceil(((drawRight - filmStartPx) / thumbSlotWidthPx).toDouble()).toInt().coerceIn(firstSlot, totalSlots - 1)
+                            val dstH = ceil(filmHeightPx.toDouble()).toInt().coerceAtLeast(1)
+                            val dstW = ceil((thumbSlotWidthPx + 1f).toDouble()).toInt().coerceAtLeast(1)
+                            val dstY = filmTopPx.roundToInt()
+
+                            for (slotIdx in firstSlot..lastSlot) {
+                                val slotX = filmStartPx + slotIdx * thumbSlotWidthPx
+                                val frac = (slotIdx.toFloat() / totalSlots.coerceAtLeast(1)).coerceIn(0f, 0.999f)
+                                val frameIdx = (frac * filmstripBitmaps.size).toInt().coerceIn(0, filmstripBitmaps.lastIndex)
+                                drawImage(
+                                    image = filmstripBitmaps[frameIdx],
+                                    dstOffset = IntOffset(slotX.roundToInt(), dstY),
+                                    dstSize = IntSize(dstW, dstH)
+                                )
+                            }
+                        }
+                    }
+                    drawPath(
+                        path = trackPath,
+                        color = CapDivider.copy(alpha = 0.85f),
+                        style = Stroke(width = 1.dp.toPx())
                     )
                 }
+            }
+            if (filmstripBitmaps.isEmpty() && filmEndPx > 0f && filmStartPx < viewWidthPx) {
+                Text(
+                    text = "VIDEO",
+                    fontFamily = JetBrainsMonoFontFamily,
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = CapTextTimestamp,
+                    modifier = Modifier.offset {
+                        IntOffset(
+                            (filmStartPx.coerceAtLeast(0f) + with(density) { 8.dp.toPx() }).roundToInt(),
+                            with(density) { 36.dp.roundToPx() }
+                        )
+                    }
+                )
             }
 
             // ---- Caption Segment Blocks Layer ----
@@ -578,17 +637,29 @@ fun CaptionTimeline(
             segments.forEach { seg ->
                 if (seg.end < visibleStartMs - 1000L || seg.start > visibleEndMs + 1000L) return@forEach
 
-                val xStartPx = centerPx + (seg.start - playbackMs) * pxPerMs
-                val widthPx = ((seg.end - seg.start).coerceAtLeast(150L) * pxPerMs).coerceAtLeast(with(density) { 42.dp.toPx() })
+                val rawStartPx = centerPx + (seg.start - playbackMs) * pxPerMs
+                val rawWidthPx = ((seg.end - seg.start).coerceAtLeast(150L) * pxPerMs).coerceAtLeast(with(density) { 42.dp.toPx() })
+                val rawEndPx = rawStartPx + rawWidthPx
+                if (rawEndPx < -24f || rawStartPx > viewWidthPx + 24f) return@forEach
+
+                // Clamp drawn width to viewport so zoomed-in caption blocks are never truncated by Compose maxWidth
+                val padPx = with(density) { 24.dp.toPx() }
+                val clampedLeftPx = rawStartPx.coerceAtLeast(-padPx)
+                val clampedRightPx = rawEndPx.coerceAtMost(viewWidthPx + padPx)
+                val drawnWidthPx = (clampedRightPx - clampedLeftPx).coerceAtLeast(with(density) { 42.dp.toPx() })
+                val showLeftEdgeHandle = rawStartPx >= -padPx
+                val showRightEdgeHandle = rawEndPx <= viewWidthPx + padPx
+
                 val isCurrent = playbackMs in seg.start..seg.end
                 val isActionSelected = seg.id == activeActionSegmentId
                 val isSelected = isActionSelected || (activeActionSegmentId == null && seg.id == selectedSegmentId)
                 val isMoving = seg.id == draggingSegmentId
-                val widthDp = with(density) { widthPx.toDp() }
+                val widthDp = with(density) { drawnWidthPx.toDp() }
                 val blockText = seg.words.joinToString(" ") { it.visibleText }
 
                 var dragStartBase by remember(seg.id) { mutableLongStateOf(seg.start) }
                 var dragEndBase by remember(seg.id) { mutableLongStateOf(seg.end) }
+                var dragAccumF by remember(seg.id) { mutableFloatStateOf(0f) }
                 val latestSeg by rememberUpdatedState(seg)
 
                 Box(
@@ -596,7 +667,7 @@ fun CaptionTimeline(
                         .zIndex(if (isMoving) 10f else if (isActionSelected) 5f else if (isSelected) 3f else 1f)
                         .offset {
                             IntOffset(
-                                xStartPx.roundToInt(),
+                                clampedLeftPx.roundToInt(),
                                 trackTopPx + if (isMoving) with(density) { (-4).dp.roundToPx() } else 0
                             )
                         }
@@ -637,6 +708,7 @@ fun CaptionTimeline(
                                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                     dragStartBase = latestSeg.start
                                     dragEndBase = latestSeg.end
+                                    dragAccumF = latestSeg.start.toFloat()
                                     draggingSegmentId = latestSeg.id
                                     activeActionSegmentId = latestSeg.id
                                     draggingRangeLabel = "${formatTimestampDetailed(dragStartBase)} → ${formatTimestampDetailed(dragEndBase)}"
@@ -654,9 +726,9 @@ fun CaptionTimeline(
                                 onDrag = { change, dragAmount ->
                                     change.consume()
                                     val duration = (dragEndBase - dragStartBase).coerceAtLeast(200L)
-                                    val deltaMs = (dragAmount.x / pxPerMs.coerceAtLeast(0.001f)).toLong()
-                                    val nextStart = (dragStartBase + deltaMs)
-                                        .coerceIn(0L, (latestDurationMs - duration).coerceAtLeast(0L))
+                                    dragAccumF = (dragAccumF + dragAmount.x / pxPerMs.coerceAtLeast(0.001f))
+                                        .coerceIn(0f, (latestDurationMs - duration).coerceAtLeast(0L).toFloat())
+                                    val nextStart = dragAccumF.toLong()
                                     dragStartBase = nextStart
                                     dragEndBase = nextStart + duration
                                     draggingRangeLabel = "${formatTimestampDetailed(dragStartBase)} → ${formatTimestampDetailed(dragEndBase)}"
@@ -690,25 +762,26 @@ fun CaptionTimeline(
                         )
                     }
 
-                    // Left & Right Trim Handles (only shown when user tapped this caption block)
-                    if (isActionSelected && !isMoving) {
+                    // Left & Right Trim Handles (only shown when user tapped this caption block & edge is visible)
+                    if (isActionSelected && !isMoving && showLeftEdgeHandle) {
                         Box(
                             modifier = Modifier
                                 .align(Alignment.CenterStart)
-                                .width(20.dp)
+                                .width(22.dp)
                                 .fillMaxHeight()
                                 .pointerInput(seg.id, pxPerMs) {
                                     detectDragGestures(
                                         onDragStart = {
                                             dragStartBase = latestSeg.start
                                             dragEndBase = latestSeg.end
+                                            dragAccumF = latestSeg.start.toFloat()
                                             latestOnTrimStart(latestSeg.id)
                                         },
                                         onDrag = { change, dragAmount ->
                                             change.consume()
-                                            val deltaMs = (dragAmount.x / pxPerMs.coerceAtLeast(0.001f)).toLong()
-                                            dragStartBase = (dragStartBase + deltaMs)
-                                                .coerceIn(0L, (dragEndBase - 200L).coerceAtLeast(0L))
+                                            dragAccumF = (dragAccumF + dragAmount.x / pxPerMs.coerceAtLeast(0.001f))
+                                                .coerceIn(0f, (dragEndBase - 200L).coerceAtLeast(0L).toFloat())
+                                            dragStartBase = dragAccumF.toLong()
                                             latestOnUpdateTiming(latestSeg.id, dragStartBase, dragEndBase)
                                         }
                                     )
@@ -722,24 +795,27 @@ fun CaptionTimeline(
                                     .background(CapSelectionYellow)
                             )
                         }
+                    }
 
+                    if (isActionSelected && !isMoving && showRightEdgeHandle) {
                         Box(
                             modifier = Modifier
                                 .align(Alignment.CenterEnd)
-                                .width(20.dp)
+                                .width(22.dp)
                                 .fillMaxHeight()
                                 .pointerInput(seg.id, pxPerMs) {
                                     detectDragGestures(
                                         onDragStart = {
                                             dragStartBase = latestSeg.start
                                             dragEndBase = latestSeg.end
+                                            dragAccumF = latestSeg.end.toFloat()
                                             latestOnTrimStart(latestSeg.id)
                                         },
                                         onDrag = { change, dragAmount ->
                                             change.consume()
-                                            val deltaMs = (dragAmount.x / pxPerMs.coerceAtLeast(0.001f)).toLong()
-                                            dragEndBase = (dragEndBase + deltaMs)
-                                                .coerceIn(dragStartBase + 200L, latestDurationMs)
+                                            dragAccumF = (dragAccumF + dragAmount.x / pxPerMs.coerceAtLeast(0.001f))
+                                                .coerceIn((dragStartBase + 200L).toFloat(), latestDurationMs.toFloat())
+                                            dragEndBase = dragAccumF.toLong()
                                             latestOnUpdateTiming(latestSeg.id, dragStartBase, dragEndBase)
                                         }
                                     )

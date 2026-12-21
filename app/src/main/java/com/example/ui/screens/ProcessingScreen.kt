@@ -34,11 +34,21 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.widget.Toast
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.BuildConfig
 import com.example.ai.TranscriptionStage
+import com.example.ai.getLocalAppCheckDebugToken
 import com.example.data.model.CaptionLanguage
 import com.example.ui.theme.CapActiveSegment
 import com.example.ui.theme.CapBackground
@@ -129,6 +139,53 @@ fun ProcessingScreen(
                     color = CapTextSecondary,
                     textAlign = TextAlign.Center
                 )
+                val context = LocalContext.current
+                val debugToken = remember(state.error) {
+                    if (BuildConfig.DEBUG) getLocalAppCheckDebugToken(context) else null
+                }
+                if (debugToken != null) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(CapSheet)
+                            .border(1.dp, CapDivider, RoundedCornerShape(12.dp))
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "App Check Debug Token",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = CapSelectionYellow
+                            )
+                            Text(
+                                text = debugToken,
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = 10.sp,
+                                color = CapTextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                cm?.setPrimaryClip(ClipData.newPlainText("App Check Debug Token", debugToken))
+                                Toast.makeText(context, "Debug token copied", Toast.LENGTH_SHORT).show()
+                            }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ContentCopy,
+                                contentDescription = "Copy debug token",
+                                tint = CapSelectionYellow,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
                 Button(
                     onClick = onRetry,
                     modifier = Modifier

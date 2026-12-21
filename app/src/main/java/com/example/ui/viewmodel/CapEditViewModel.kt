@@ -775,6 +775,31 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
         scheduleAutosave(updated)
     }
 
+    fun moveSegmentTimingLive(segmentId: String, newStartMs: Long) {
+        val current = _currentProject.value ?: return
+        val maxDur = current.durationMs.coerceAtLeast(1000L)
+        val updatedSegments = current.segments.map { seg ->
+            if (seg.id != segmentId || seg.words.isEmpty()) return@map seg
+            val duration = (seg.end - seg.start).coerceAtLeast(200L)
+            val safeStart = newStartMs.coerceIn(0L, (maxDur - duration).coerceAtLeast(0L))
+            val delta = safeStart - seg.start
+            if (delta == 0L) return@map seg
+            val shiftedWords = seg.words.map { w ->
+                val ws = (w.start + delta).coerceIn(safeStart, (safeStart + duration).coerceAtLeast(safeStart))
+                val we = (w.end + delta).coerceIn(ws + 40L, (safeStart + duration).coerceAtLeast(ws + 40L))
+                w.copy(start = ws, end = we)
+            }
+            seg.copy(
+                start = safeStart,
+                end = (safeStart + duration).coerceAtLeast(safeStart + 200L),
+                words = shiftedWords
+            )
+        }.sortedBy { it.start }
+        val updated = current.copy(segments = updatedSegments, updatedAt = System.currentTimeMillis())
+        _currentProject.value = updated
+        scheduleAutosave(updated)
+    }
+
     fun updateSegmentText(segmentId: String, newText: String) {
         val tokens = newText.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
         if (tokens.isEmpty()) return
@@ -912,13 +937,24 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
     fun updateBoxOffset(offsetX: Float, offsetY: Float) {
         val current = _currentProject.value ?: return
         val updated = current.copy(
-            boxOffsetX = offsetX.coerceIn(-0.4f, 0.4f),
-            boxOffsetY = offsetY.coerceIn(-0.42f, 0.42f),
+            boxOffsetX = offsetX.coerceIn(-0.44f, 0.44f),
+            boxOffsetY = offsetY.coerceIn(-0.46f, 0.46f),
             positionPreset = CaptionPosition.CUSTOM,
             updatedAt = System.currentTimeMillis()
         )
         _currentProject.value = updated
         scheduleAutosave(updated)
+    }
+
+    fun resetBoxPosition() {
+        pushSnapshotAndApply { project ->
+            project.copy(
+                boxOffsetX = 0f,
+                boxOffsetY = CaptionPosition.BOTTOM.offsetY,
+                positionPreset = CaptionPosition.BOTTOM
+            )
+        }
+        _toastMessage.value = "Caption centered"
     }
 
     fun autoHighlightCurrentProject() {

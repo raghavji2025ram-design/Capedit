@@ -104,29 +104,70 @@ fun CaptionOverlay(
     val latestOnRotateChange by rememberUpdatedState(onRotateChange)
 
     var isRotating by remember { mutableStateOf(false) }
+    var isDraggingBox by remember { mutableStateOf(false) }
 
     val boxRotationDeg = project.globalStyle.rotationDeg
     val isLocked = project.globalStyle.rotationLocked
     val (_, isSnappedCardinal) = snapRotationAngle(boxRotationDeg, thresholdDeg = 0.6f)
+    val isCenteredX = abs(project.boxOffsetX) <= 0.015f
+    val isCenteredY = abs(project.boxOffsetY) <= 0.015f
 
-    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxSize()
+            .then(
+                if (showBoundingBox) {
+                    Modifier.pointerInput(project.id) {
+                        detectDragGestures(
+                            onDragStart = {
+                                isDraggingBox = true
+                                latestOnDragStart()
+                            },
+                            onDragEnd = { isDraggingBox = false },
+                            onDragCancel = { isDraggingBox = false },
+                            onDrag = { change, dragAmount ->
+                                change.consume()
+                                val rawNx = latestOffsetX + dragAmount.x / (size.width.toFloat().coerceAtLeast(1f))
+                                val rawNy = latestOffsetY + dragAmount.y / (size.height.toFloat().coerceAtLeast(1f))
+                                val snappedX = if (abs(rawNx) < 0.018f) 0f else rawNx
+                                val snappedY = if (abs(rawNy) < 0.018f) 0f else rawNy
+                                latestOnDragOffset(snappedX, snappedY)
+                            }
+                        )
+                    }
+                } else Modifier
+            )
+    ) {
         val containerMaxWidth = maxWidth
         val boxW = with(density) { containerMaxWidth.toPx() }
         val boxH = with(density) { maxHeight.toPx() }
         val latestBoxW by rememberUpdatedState(boxW)
         val latestBoxH by rememberUpdatedState(boxH)
 
-        // Subtle alignment guide lines when rotating or near cardinal angles
-        if (showBoundingBox && (isRotating || (abs(boxRotationDeg) > 0.1f && isSnappedCardinal))) {
+        // Subtle alignment guide lines when dragging, rotating, or snapped near center/cardinal angles
+        if (showBoundingBox && (isDraggingBox || isRotating || (abs(boxRotationDeg) > 0.1f && isSnappedCardinal))) {
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val cx = size.width * (0.5f + project.boxOffsetX)
                 val cy = size.height * (0.5f + project.boxOffsetY)
                 val dash = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f)
-                val guideColor = if (isSnappedCardinal) CapAccentCyan.copy(alpha = 0.72f)
-                else Color.White.copy(alpha = 0.25f)
+                val guideColor = if (isSnappedCardinal && isRotating) CapAccentCyan.copy(alpha = 0.78f)
+                else if (isDraggingBox && (isCenteredX || isCenteredY)) CapSelectionYellow.copy(alpha = 0.72f)
+                else Color.White.copy(alpha = 0.28f)
 
-                drawLine(guideColor, Offset(0f, cy), Offset(size.width, cy), strokeWidth = 1.5f, pathEffect = dash)
-                drawLine(guideColor, Offset(cx, 0f), Offset(cx, size.height), strokeWidth = 1.5f, pathEffect = dash)
+                drawLine(
+                    color = if (isDraggingBox && isCenteredY) CapSelectionYellow.copy(alpha = 0.85f) else guideColor,
+                    start = Offset(0f, cy),
+                    end = Offset(size.width, cy),
+                    strokeWidth = if (isDraggingBox && isCenteredY) 2f else 1.5f,
+                    pathEffect = dash
+                )
+                drawLine(
+                    color = if (isDraggingBox && isCenteredX) CapSelectionYellow.copy(alpha = 0.85f) else guideColor,
+                    start = Offset(cx, 0f),
+                    end = Offset(cx, size.height),
+                    strokeWidth = if (isDraggingBox && isCenteredX) 2f else 1.5f,
+                    pathEffect = dash
+                )
             }
         }
 
@@ -190,12 +231,19 @@ fun CaptionOverlay(
                 }
                 .pointerInput(project.id) {
                     detectDragGestures(
-                        onDragStart = { latestOnDragStart() },
+                        onDragStart = {
+                            isDraggingBox = true
+                            latestOnDragStart()
+                        },
+                        onDragEnd = { isDraggingBox = false },
+                        onDragCancel = { isDraggingBox = false },
                         onDrag = { change, dragAmount ->
                             change.consume()
-                            val nx = latestOffsetX + dragAmount.x / latestBoxW.coerceAtLeast(1f)
-                            val ny = latestOffsetY + dragAmount.y / latestBoxH.coerceAtLeast(1f)
-                            latestOnDragOffset(nx, ny)
+                            val rawNx = latestOffsetX + dragAmount.x / latestBoxW.coerceAtLeast(1f)
+                            val rawNy = latestOffsetY + dragAmount.y / latestBoxH.coerceAtLeast(1f)
+                            val snappedX = if (abs(rawNx) < 0.018f) 0f else rawNx
+                            val snappedY = if (abs(rawNy) < 0.018f) 0f else rawNy
+                            latestOnDragOffset(snappedX, snappedY)
                         }
                     )
                 }
@@ -321,16 +369,13 @@ fun CaptionOverlay(
                 }
             }
 
-            // Corner Rotate Handle (bottom-end) — disabled cleanly when locked
+            // Corner Rotate Handle (bottom-end) — wider thumb hit area, disabled cleanly when locked
             if (showBoundingBox) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
-                        .offset(x = 12.dp, y = 12.dp)
-                        .size(24.dp)
-                        .clip(CircleShape)
-                        .background(if (isLocked) CapAccentCyan else CapSelectionYellow)
-                        .border(1.5.dp, CapBackground, CircleShape)
+                        .offset(x = 18.dp, y = 18.dp)
+                        .size(36.dp)
                         .pointerInput(project.id) {
                             detectDragGestures(
                                 onDragStart = {
@@ -353,12 +398,21 @@ fun CaptionOverlay(
                         },
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = if (isLocked) Icons.Rounded.Lock else Icons.Rounded.RotateRight,
-                        contentDescription = if (isLocked) "Rotation locked" else "Drag to rotate captions",
-                        tint = CapBackground,
-                        modifier = Modifier.size(13.dp)
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(24.dp)
+                            .clip(CircleShape)
+                            .background(if (isLocked) CapAccentCyan else CapSelectionYellow)
+                            .border(1.5.dp, CapBackground, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (isLocked) Icons.Rounded.Lock else Icons.Rounded.RotateRight,
+                            contentDescription = if (isLocked) "Rotation locked" else "Drag to rotate captions",
+                            tint = CapBackground,
+                            modifier = Modifier.size(13.dp)
+                        )
+                    }
                 }
             }
         }
@@ -412,14 +466,28 @@ private fun StyledCaptionWord(
         else -> null
     }
 
+    val hasBoxBg = boxBg != null && boxBg.alpha > 0.01f
+    val hasBoxBorder = style.boxBorderWidth > 0.1f
+    val boxBorderCol = parseHexColor(style.boxBorderColor ?: style.outlineColor, Color.White)
+    val boxShape = RoundedCornerShape((6f * previewScale).dp)
+
     Box(
         modifier = modifier
             .then(
-                if (boxBg != null && boxBg.alpha > 0.01f) {
+                if (hasBoxBg || hasBoxBorder) {
                     Modifier
-                        .clip(RoundedCornerShape((6f * previewScale).dp))
-                        .background(boxBg)
-                        .padding(horizontal = (5f * previewScale).dp, vertical = (2f * previewScale).dp)
+                        .clip(boxShape)
+                        .then(if (hasBoxBg) Modifier.background(boxBg!!) else Modifier)
+                        .then(
+                            if (hasBoxBorder) {
+                                Modifier.border(
+                                    width = (style.boxBorderWidth * previewScale * 0.9f).coerceAtLeast(1f).dp,
+                                    color = boxBorderCol,
+                                    shape = boxShape
+                                )
+                            } else Modifier
+                        )
+                        .padding(horizontal = (6f * previewScale).dp, vertical = (2.5f * previewScale).dp)
                 } else Modifier
             ),
         contentAlignment = Alignment.Center

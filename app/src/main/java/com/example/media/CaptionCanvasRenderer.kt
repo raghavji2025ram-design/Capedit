@@ -206,20 +206,34 @@ object CaptionCanvasRenderer {
                 val padX = 5f * scaleFactor
                 val padY = 3f * scaleFactor
 
-                // Background box
+                val rect = RectF(
+                    cursorX - padX,
+                    drawY + mw.ascent - padY,
+                    cursorX + mw.width + padX,
+                    drawY + mw.descent + padY
+                )
+                val radius = 7f * scaleFactor
+
+                // Background box fill
                 if (!st.boxColor.isNullOrBlank()) {
                     val boxPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                         style = Paint.Style.FILL
                         color = applyAlpha(parseHexColorInt(st.boxColor, Color.BLACK), globalAlpha)
                     }
-                    val rect = RectF(
-                        cursorX - padX,
-                        drawY + mw.ascent - padY,
-                        cursorX + mw.width + padX,
-                        drawY + mw.descent + padY
-                    )
-                    val radius = 7f * scaleFactor
                     canvas.drawRoundRect(rect, radius, radius, boxPaint)
+                }
+
+                // Independent box border stroke
+                if (st.boxBorderWidth > 0.1f) {
+                    val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        style = Paint.Style.STROKE
+                        strokeWidth = st.boxBorderWidth * scaleFactor * 0.9f
+                        color = applyAlpha(
+                            parseHexColorInt(st.boxBorderColor ?: st.outlineColor, Color.WHITE),
+                            globalAlpha
+                        )
+                    }
+                    canvas.drawRoundRect(rect, radius, radius, borderPaint)
                 }
 
                 val tf = FontManager.getAndroidTypeface(context, st.fontFamily, st.bold, st.italic)

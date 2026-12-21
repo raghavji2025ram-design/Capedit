@@ -332,7 +332,7 @@ fun StudioStyleTab(
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         // Scope selector when words are selected
         if (selectedWordCount > 0) {
@@ -348,7 +348,7 @@ fun StudioStyleTab(
             }
         }
 
-        // ---- Fonts + Custom Font Import ----
+        // ---- 1. Fonts + Custom Font Import ----
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -405,157 +405,370 @@ fun StudioStyleTab(
             }
         }
 
-        // ---- Size + Bold / Italic / Underline ----
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        // ---- 2. Size + Format (with None reset) ----
+        StyleEffectCard(
+            title = "Text size & style",
+            statusText = "${style.size.roundToInt()}sp"
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    "Size ${style.size.roundToInt()}sp",
-                    fontFamily = JetBrainsMonoFontFamily,
-                    fontSize = 11.sp,
-                    color = CapTextSecondary
-                )
-                Slider(
-                    value = style.size.coerceIn(12f, 44f),
-                    onValueChange = { sz -> onUpdateStyle { it.copy(size = sz) } },
-                    valueRange = 12f..44f,
-                    colors = SliderDefaults.colors(thumbColor = CapSelectionYellow, activeTrackColor = CapSelectionYellow)
+            Slider(
+                value = style.size.coerceIn(12f, 44f),
+                onValueChange = { sz -> onUpdateStyle { it.copy(size = sz) } },
+                valueRange = 12f..44f,
+                colors = SliderDefaults.colors(thumbColor = CapSelectionYellow, activeTrackColor = CapSelectionYellow)
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                EffectPresetChip(
+                    label = "None",
+                    selected = !style.bold && !style.italic && !style.underline,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    onUpdateStyle { it.copy(bold = false, italic = false, underline = false) }
+                }
+                StyleToggleButton(Icons.Outlined.FormatBold, "Bold", style.bold) { onUpdateStyle { it.copy(bold = !it.bold) } }
+                StyleToggleButton(Icons.Outlined.FormatItalic, "Italic", style.italic) { onUpdateStyle { it.copy(italic = !it.italic) } }
+                StyleToggleButton(Icons.Outlined.FormatUnderlined, "Underline", style.underline) { onUpdateStyle { it.copy(underline = !it.underline) } }
+            }
+        }
+
+        // ---- 3. Text Fill & Gradient (with None reset) ----
+        StyleEffectCard(
+            title = "Text color",
+            statusText = if (style.hasGradient) "Gradient" else style.textColor.takeLast(6),
+            trailing = {
+                ColorMiniSwatchButton(
+                    colorHex = style.gradientStart ?: style.textColor,
+                    secondaryHex = style.gradientEnd,
+                    label = "Pick",
+                    onClick = { onOpenColorPicker(ColorTarget.TEXT, style) }
                 )
             }
-            StyleToggleButton(Icons.Outlined.FormatBold, "Bold", style.bold) { onUpdateStyle { it.copy(bold = !it.bold) } }
-            StyleToggleButton(Icons.Outlined.FormatItalic, "Italic", style.italic) { onUpdateStyle { it.copy(italic = !it.italic) } }
-            StyleToggleButton(Icons.Outlined.FormatUnderlined, "Underline", style.underline) { onUpdateStyle { it.copy(underline = !it.underline) } }
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                EffectPresetChip(
+                    label = "None",
+                    selected = !style.hasGradient && style.textColor.equals("#FFFFFFFF", ignoreCase = true),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    onUpdateStyle { it.copy(textColor = "#FFFFFFFF", gradientStart = null, gradientEnd = null) }
+                }
+                EffectPresetChip(
+                    label = "Amber",
+                    selected = !style.hasGradient && style.textColor.equals("#FFFFC233", ignoreCase = true),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    onUpdateStyle { it.copy(textColor = "#FFFFC233", gradientStart = null, gradientEnd = null) }
+                }
+                EffectPresetChip(
+                    label = "Cyan",
+                    selected = !style.hasGradient && style.textColor.equals("#FF2DD4BF", ignoreCase = true),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    onUpdateStyle { it.copy(textColor = "#FF2DD4BF", gradientStart = null, gradientEnd = null) }
+                }
+                EffectPresetChip(
+                    label = "Gradient",
+                    selected = style.hasGradient,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    onOpenColorPicker(ColorTarget.TEXT, style)
+                }
+            }
         }
 
-        // ---- Color Swatch Triggers ----
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            ColorActionCard(
-                label = if (style.hasGradient) "Gradient" else "Text color",
-                colorHex = style.gradientStart ?: style.textColor,
-                secondaryHex = style.gradientEnd,
-                modifier = Modifier.weight(1f),
-                onClick = { onOpenColorPicker(ColorTarget.TEXT, style) }
-            )
-            ColorActionCard(
-                label = "Outline",
-                colorHex = style.outlineColor,
-                modifier = Modifier.weight(1f),
-                onClick = { onOpenColorPicker(ColorTarget.OUTLINE, style) }
-            )
-            ColorActionCard(
-                label = "Box BG",
-                colorHex = style.boxColor ?: "#00000000",
-                modifier = Modifier.weight(1f),
-                onClick = { onOpenColorPicker(ColorTarget.BOX, style) }
-            )
-        }
-
-        // ---- Outline & Shadow ----
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    "Outline ${String.format("%.1f", style.outlineWidth)}",
-                    fontFamily = JetBrainsMonoFontFamily,
-                    fontSize = 11.sp,
-                    color = CapTextSecondary
+        // ---- 4. Text Outline (explicit None option) ----
+        val outlineNone = style.outlineWidth <= 0.1f
+        StyleEffectCard(
+            title = "Outline",
+            statusText = if (outlineNone) "None" else String.format("%.1f", style.outlineWidth),
+            accentActive = !outlineNone,
+            trailing = {
+                ColorMiniSwatchButton(
+                    colorHex = style.outlineColor,
+                    label = "Color",
+                    onClick = { onOpenColorPicker(ColorTarget.OUTLINE, style) }
                 )
+            }
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                EffectPresetChip("None", outlineNone, Modifier.weight(1f)) {
+                    onUpdateStyle { it.copy(outlineWidth = 0f) }
+                }
+                EffectPresetChip("Thin", style.outlineWidth in 0.2f..2.0f, Modifier.weight(1f)) {
+                    onUpdateStyle { it.copy(outlineWidth = 1.5f) }
+                }
+                EffectPresetChip("Med", style.outlineWidth in 2.1f..3.9f, Modifier.weight(1f)) {
+                    onUpdateStyle { it.copy(outlineWidth = 3.0f) }
+                }
+                EffectPresetChip("Bold", style.outlineWidth >= 4.0f, Modifier.weight(1f)) {
+                    onUpdateStyle { it.copy(outlineWidth = 5.0f) }
+                }
+            }
+            if (!outlineNone) {
                 Slider(
                     value = style.outlineWidth.coerceIn(0f, 7f),
                     onValueChange = { w -> onUpdateStyle { it.copy(outlineWidth = w) } },
                     valueRange = 0f..7f,
-                    colors = SliderDefaults.colors(thumbColor = CapTextPrimary, activeTrackColor = CapAccentCyan)
-                )
-            }
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("Shadow", fontSize = 11.sp, color = CapTextSecondary)
-                Switch(
-                    checked = style.shadow,
-                    onCheckedChange = { on -> onUpdateStyle { it.copy(shadow = on) } },
-                    colors = SwitchDefaults.colors(checkedThumbColor = CapBackground, checkedTrackColor = CapAccentCyan)
+                    colors = SliderDefaults.colors(thumbColor = CapAccentCyan, activeTrackColor = CapAccentCyan)
                 )
             }
         }
 
-        // ---- GLOW Controls Card ----
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
-                .background(CapSurfaceElevated)
-                .border(1.dp, if (style.glow) CapSelectionYellow.copy(alpha = 0.6f) else CapDivider, RoundedCornerShape(14.dp))
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+        // ---- 5. Box Border (independent caption frame border with explicit None) ----
+        val borderNone = style.boxBorderWidth <= 0.1f
+        StyleEffectCard(
+            title = "Border (box frame)",
+            statusText = if (borderNone) "None" else String.format("%.1f", style.boxBorderWidth),
+            accentActive = !borderNone,
+            trailing = {
+                ColorMiniSwatchButton(
+                    colorHex = style.boxBorderColor ?: "#FFFFFFFF",
+                    label = "Color",
+                    onClick = { onOpenColorPicker(ColorTarget.BOX_BORDER, style) }
+                )
+            }
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(16.dp)
-                            .clip(CircleShape)
-                            .background(parseHexColor(style.glowColor ?: style.gradientStart ?: style.textColor, CapSelectionYellow))
-                            .border(1.dp, Color.White, CircleShape)
-                            .clickable(onClick = onOpenGlowColorPicker)
-                    )
-                    Column {
-                        Text("Text Glow", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = CapTextPrimary)
-                        Text("Multi-layer luminous neon halo", fontSize = 11.sp, color = CapTextTimestamp)
-                    }
+                EffectPresetChip("None", borderNone, Modifier.weight(1f)) {
+                    onUpdateStyle { it.copy(boxBorderWidth = 0f, boxBorderColor = null) }
                 }
-                Switch(
-                    checked = style.glow,
-                    onCheckedChange = { on -> onUpdateStyle { it.copy(glow = on) } },
-                    colors = SwitchDefaults.colors(checkedThumbColor = CapBackground, checkedTrackColor = CapSelectionYellow)
+                EffectPresetChip("Thin", style.boxBorderWidth in 0.2f..1.8f, Modifier.weight(1f)) {
+                    onUpdateStyle { it.copy(boxBorderWidth = 1.5f, boxBorderColor = it.boxBorderColor ?: "#FFFFFFFF") }
+                }
+                EffectPresetChip("Med", style.boxBorderWidth in 1.9f..3.2f, Modifier.weight(1f)) {
+                    onUpdateStyle { it.copy(boxBorderWidth = 2.6f, boxBorderColor = it.boxBorderColor ?: "#FFFFC233") }
+                }
+                EffectPresetChip("Thick", style.boxBorderWidth > 3.2f, Modifier.weight(1f)) {
+                    onUpdateStyle { it.copy(boxBorderWidth = 4.2f, boxBorderColor = it.boxBorderColor ?: "#FF2DD4BF") }
+                }
+            }
+            if (!borderNone) {
+                Slider(
+                    value = style.boxBorderWidth.coerceIn(0f, 6f),
+                    onValueChange = { bw -> onUpdateStyle { it.copy(boxBorderWidth = bw) } },
+                    valueRange = 0f..6f,
+                    colors = SliderDefaults.colors(thumbColor = CapSelectionYellow, activeTrackColor = CapSelectionYellow)
                 )
             }
+        }
 
+        // ---- 6. Background Box (explicit None option) ----
+        val boxNone = style.boxColor.isNullOrBlank()
+        StyleEffectCard(
+            title = "Background box",
+            statusText = if (boxNone) "None" else "On",
+            accentActive = !boxNone,
+            trailing = {
+                ColorMiniSwatchButton(
+                    colorHex = style.boxColor ?: "#00000000",
+                    label = "Color",
+                    onClick = { onOpenColorPicker(ColorTarget.BOX, style) }
+                )
+            }
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                EffectPresetChip("None", boxNone, Modifier.weight(1f)) {
+                    onUpdateStyle { it.copy(boxColor = null) }
+                }
+                EffectPresetChip("Dark", style.boxColor.equals("#B8000000", ignoreCase = true), Modifier.weight(1f)) {
+                    onUpdateStyle { it.copy(boxColor = "#B8000000") }
+                }
+                EffectPresetChip("Slate", style.boxColor.equals("#D9181F2D", ignoreCase = true), Modifier.weight(1f)) {
+                    onUpdateStyle { it.copy(boxColor = "#D9181F2D") }
+                }
+                EffectPresetChip("Amber", style.boxColor.equals("#D9FFC233", ignoreCase = true), Modifier.weight(1f)) {
+                    onUpdateStyle { it.copy(boxColor = "#D9FFC233") }
+                }
+            }
+        }
+
+        // ---- 7. Text Glow (explicit None option) ----
+        StyleEffectCard(
+            title = "Text glow",
+            statusText = if (!style.glow) "None" else "${(style.glowIntensity * 100).roundToInt()}%",
+            accentActive = style.glow,
+            trailing = {
+                ColorMiniSwatchButton(
+                    colorHex = style.glowColor ?: style.gradientStart ?: style.textColor,
+                    label = "Color",
+                    onClick = onOpenGlowColorPicker
+                )
+            }
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                EffectPresetChip("None", !style.glow, Modifier.weight(1f)) {
+                    onUpdateStyle { it.copy(glow = false) }
+                }
+                EffectPresetChip("Soft", style.glow && style.glowIntensity < 0.65f, Modifier.weight(1f)) {
+                    onUpdateStyle { it.copy(glow = true, glowIntensity = 0.45f) }
+                }
+                EffectPresetChip("Neon", style.glow && style.glowIntensity in 0.65f..1.05f, Modifier.weight(1f)) {
+                    onUpdateStyle { it.copy(glow = true, glowIntensity = 0.85f) }
+                }
+                EffectPresetChip("Max", style.glow && style.glowIntensity > 1.05f, Modifier.weight(1f)) {
+                    onUpdateStyle { it.copy(glow = true, glowIntensity = 1.35f) }
+                }
+            }
             if (style.glow) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            "Glow intensity ${(style.glowIntensity * 100).roundToInt()}%",
-                            fontFamily = JetBrainsMonoFontFamily,
-                            fontSize = 11.sp,
-                            color = CapSelectionYellow
-                        )
-                        Slider(
-                            value = style.glowIntensity.coerceIn(0.2f, 1.5f),
-                            onValueChange = { gi -> onUpdateStyle { it.copy(glowIntensity = gi) } },
-                            valueRange = 0.2f..1.5f,
-                            colors = SliderDefaults.colors(thumbColor = CapSelectionYellow, activeTrackColor = CapSelectionYellow)
-                        )
-                    }
-                    OutlinedButton(
-                        onClick = onOpenGlowColorPicker,
-                        border = BorderStroke(1.dp, CapHandle),
-                        shape = RoundedCornerShape(10.dp)
-                    ) {
-                        Text("Color", fontSize = 12.sp, color = CapTextPrimary)
-                    }
+                Slider(
+                    value = style.glowIntensity.coerceIn(0.2f, 1.5f),
+                    onValueChange = { gi -> onUpdateStyle { it.copy(glowIntensity = gi) } },
+                    valueRange = 0.2f..1.5f,
+                    colors = SliderDefaults.colors(thumbColor = CapSelectionYellow, activeTrackColor = CapSelectionYellow)
+                )
+            }
+        }
+
+        // ---- 8. Drop Shadow (explicit None option) ----
+        StyleEffectCard(
+            title = "Shadow",
+            statusText = if (style.shadow) "Soft" else "None",
+            accentActive = style.shadow
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                EffectPresetChip("None", !style.shadow, Modifier.weight(1f)) {
+                    onUpdateStyle { it.copy(shadow = false) }
+                }
+                EffectPresetChip("Soft shadow", style.shadow, Modifier.weight(1f)) {
+                    onUpdateStyle { it.copy(shadow = true) }
                 }
             }
         }
         Spacer(Modifier.height(12.dp))
+    }
+}
+
+@Composable
+private fun StyleEffectCard(
+    title: String,
+    statusText: String,
+    accentActive: Boolean = false,
+    trailing: (@Composable () -> Unit)? = null,
+    content: @Composable () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(CapSurfaceElevated)
+            .border(
+                width = 1.dp,
+                color = if (accentActive) CapAccentCyan.copy(alpha = 0.45f) else CapDivider,
+                shape = RoundedCornerShape(14.dp)
+            )
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = CapTextPrimary)
+                Text(
+                    text = statusText,
+                    fontFamily = JetBrainsMonoFontFamily,
+                    fontSize = 10.sp,
+                    color = if (accentActive) CapAccentCyan else CapTextTimestamp,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(CapBackground)
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                )
+            }
+            trailing?.invoke()
+        }
+        content()
+    }
+}
+
+@Composable
+private fun EffectPresetChip(
+    label: String,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (selected) CapSelectionYellow else CapBackground)
+            .border(1.dp, if (selected) CapSelectionYellow else CapDivider, RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 8.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = if (selected) CapBackground else CapTextSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun ColorMiniSwatchButton(
+    colorHex: String,
+    secondaryHex: String? = null,
+    label: String,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(CapBackground)
+            .border(1.dp, CapDivider, RoundedCornerShape(50))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(14.dp)
+                .clip(CircleShape)
+                .then(
+                    if (!secondaryHex.isNullOrBlank()) {
+                        Modifier.background(
+                            Brush.linearGradient(
+                                listOf(parseHexColor(colorHex, Color.White), parseHexColor(secondaryHex, CapSelectionYellow))
+                            )
+                        )
+                    } else {
+                        Modifier.background(parseHexColor(colorHex, Color.Transparent))
+                    }
+                )
+                .border(1.dp, Color.White.copy(alpha = 0.7f), CircleShape)
+        )
+        Text(label, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = CapTextPrimary)
     }
 }
 

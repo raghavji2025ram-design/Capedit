@@ -69,6 +69,8 @@ data class Style(
     val outlineWidth: Float = 2.5f,
     val shadow: Boolean = true,
     val boxColor: String? = null,
+    val boxBorderColor: String? = null,
+    val boxBorderWidth: Float = 0f,
     val underline: Boolean = false,
     val glow: Boolean = false,
     val glowColor: String? = null,

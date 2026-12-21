@@ -144,6 +144,7 @@ fun EditorScreen(
     onSelectSegment: (Segment) -> Unit,
     onTrimSegmentStart: (String) -> Unit,
     onUpdateSegmentTiming: (String, Long, Long) -> Unit,
+    onMoveSegment: (String, Long) -> Unit,
     onUpdateSegmentText: (String, String) -> Unit,
     onDeleteSegment: (String) -> Unit,
     onAddManualWord: (String) -> Unit,
@@ -152,6 +153,7 @@ fun EditorScreen(
     onSelectPositionPreset: (CaptionPosition) -> Unit,
     onBeginBoxDrag: () -> Unit,
     onUpdateBoxOffset: (Float, Float) -> Unit,
+    onResetBoxPosition: () -> Unit,
     onBeginRotationDrag: () -> Unit,
     onUpdateGlobalRotation: (Float) -> Unit,
     onSetGlobalRotationImmediate: (Float) -> Unit,
@@ -361,6 +363,28 @@ fun EditorScreen(
                 )
             }
 
+            // Quick Center-Text badge (bottom-start of preview stage) when not fullscreen
+            if (!isFullscreen && project.segments.isNotEmpty()) {
+                Text(
+                    text = if (project.boxOffsetX == 0f && project.boxOffsetY == CaptionPosition.BOTTOM.offsetY) {
+                        "Drag anywhere to move"
+                    } else {
+                        "Center text"
+                    },
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = CapTextPrimary,
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(8.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color.Black.copy(alpha = 0.65f))
+                        .border(0.5.dp, CapDivider, RoundedCornerShape(8.dp))
+                        .clickable { onResetBoxPosition() }
+                        .padding(horizontal = 8.dp, vertical = 5.dp)
+                )
+            }
+
             // Fullscreen button overlay (bottom-right of preview stage)
             IconButton(
                 onClick = onToggleFullscreen,
@@ -397,7 +421,9 @@ fun EditorScreen(
             onSeekTo = onSeekTo,
             onSelectSegment = onSelectSegment,
             onTrimSegmentStart = onTrimSegmentStart,
-            onUpdateSegmentTiming = onUpdateSegmentTiming
+            onUpdateSegmentTiming = onUpdateSegmentTiming,
+            onMoveSegmentStart = onTrimSegmentStart,
+            onMoveSegment = onMoveSegment
         )
 
         // ---- TABBED STUDIO CONTROL DECK ----
@@ -454,7 +480,8 @@ fun EditorScreen(
                                 initialHex = when (target) {
                                     ColorTarget.TEXT -> st.gradientStart ?: st.textColor
                                     ColorTarget.OUTLINE -> st.outlineColor
-                                    ColorTarget.BOX -> st.boxColor ?: "#CC000000"
+                                    ColorTarget.BOX -> st.boxColor ?: "#B8000000"
+                                    ColorTarget.BOX_BORDER -> st.boxBorderColor ?: "#FFFFFFFF"
                                 },
                                 gradientStart = if (target == ColorTarget.TEXT) st.gradientStart else null,
                                 gradientEnd = if (target == ColorTarget.TEXT) st.gradientEnd else null,
@@ -537,6 +564,7 @@ fun EditorScreen(
                 cp.isGlow -> "Glow color"
                 cp.target == ColorTarget.TEXT -> "Text color"
                 cp.target == ColorTarget.OUTLINE -> "Outline color"
+                cp.target == ColorTarget.BOX_BORDER -> "Box border color"
                 else -> "Background box color"
             },
             initialHex = cp.initialHex,
@@ -560,6 +588,10 @@ fun EditorScreen(
                             ColorTarget.TEXT -> st.copy(textColor = hex, gradientStart = null, gradientEnd = null)
                             ColorTarget.OUTLINE -> st.copy(outlineColor = hex)
                             ColorTarget.BOX -> st.copy(boxColor = hex)
+                            ColorTarget.BOX_BORDER -> st.copy(
+                                boxBorderColor = hex,
+                                boxBorderWidth = if (st.boxBorderWidth <= 0.1f) 2.2f else st.boxBorderWidth
+                            )
                         }
                     }
                 }

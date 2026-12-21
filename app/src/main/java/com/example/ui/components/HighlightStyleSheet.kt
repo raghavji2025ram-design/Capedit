@@ -72,7 +72,8 @@ import com.example.ui.theme.CapTextSecondary
 enum class ColorTarget {
     TEXT,
     OUTLINE,
-    BOX
+    BOX,
+    BOX_BORDER
 }
 
 @OptIn(ExperimentalLayoutApi::class)

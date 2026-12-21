@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,6 +25,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.DragIndicator
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Remove
@@ -36,23 +38,28 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import com.example.data.model.Segment
 import com.example.data.model.formatTimestampDetailed
 import com.example.data.model.formatTimestampMmSs
@@ -76,9 +83,10 @@ import kotlin.math.roundToInt
 /**
  * Interactive center-playhead multi-track caption timeline:
  * - Scrub smoothly across time with live video sync
- * - Zoom 1x–4x (pixels per second)
+ * - Zoom 0.65x–4x (pixels per second)
  * - Tap caption blocks to select & seek
- * - Drag left/right edges on the active segment to trim timing accurately
+ * - Press & hold any caption block, then drag left/right to move it cleanly on the timeline
+ * - Drag left/right edges on the selected segment to trim timing accurately
  */
 @Composable
 fun CaptionTimeline(
@@ -92,20 +100,29 @@ fun CaptionTimeline(
     onSelectSegment: (Segment) -> Unit,
     onTrimSegmentStart: (segmentId: String) -> Unit,
     onUpdateSegmentTiming: (segmentId: String, newStartMs: Long, newEndMs: Long) -> Unit,
+    onMoveSegmentStart: (segmentId: String) -> Unit = onTrimSegmentStart,
+    onMoveSegment: (segmentId: String, newStartMs: Long) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val safeDurationMs = durationMs.coerceAtLeast(
         segments.maxOfOrNull { it.end } ?: 10_000L
     ).coerceAtLeast(1000L)
 
-    var zoomMultiplier by remember { mutableFloatStateOf(1.25f) } // 0.7f..4.0f
+    var zoomMultiplier by remember { mutableFloatStateOf(1.25f) } // 0.65f..4.0f
     val pxPerSecDp = 64f * zoomMultiplier
 
+    var draggingSegmentId by remember { mutableStateOf<String?>(null) }
+    var draggingRangeLabel by remember { mutableStateOf("") }
+
+    val haptics = LocalHapticFeedback.current
     val latestPlaybackMs by rememberUpdatedState(playbackMs)
     val latestDurationMs by rememberUpdatedState(safeDurationMs)
     val latestOnSeek by rememberUpdatedState(onSeekTo)
+    val latestOnSelect by rememberUpdatedState(onSelectSegment)
     val latestOnTrimStart by rememberUpdatedState(onTrimSegmentStart)
     val latestOnUpdateTiming by rememberUpdatedState(onUpdateSegmentTiming)
+    val latestOnMoveStart by rememberUpdatedState(onMoveSegmentStart)
+    val latestOnMove by rememberUpdatedState(onMoveSegment)
 
     Column(
         modifier = modifier
@@ -177,28 +194,42 @@ fun CaptionTimeline(
                 }
             }
 
-            // Center: Crisp monospace live timecode
+            // Center: Crisp monospace live timecode or moving cue range badge
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .clip(RoundedCornerShape(8.dp))
-                    .background(CapBackground)
-                    .border(1.dp, CapDivider, RoundedCornerShape(8.dp))
+                    .background(if (draggingSegmentId != null) CapSelectionYellow.copy(alpha = 0.16f) else CapBackground)
+                    .border(
+                        1.dp,
+                        if (draggingSegmentId != null) CapSelectionYellow else CapDivider,
+                        RoundedCornerShape(8.dp)
+                    )
                     .padding(horizontal = 10.dp, vertical = 4.dp)
             ) {
-                Text(
-                    text = formatTimestampDetailed(playbackMs),
-                    fontFamily = JetBrainsMonoFontFamily,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = CapSelectionYellow
-                )
-                Text(
-                    text = " / ${formatTimestampMmSs(safeDurationMs)}",
-                    fontFamily = JetBrainsMonoFontFamily,
-                    fontSize = 11.sp,
-                    color = CapTextTimestamp
-                )
+                if (draggingSegmentId != null && draggingRangeLabel.isNotEmpty()) {
+                    Text(
+                        text = draggingRangeLabel,
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = CapSelectionYellow
+                    )
+                } else {
+                    Text(
+                        text = formatTimestampDetailed(playbackMs),
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = CapSelectionYellow
+                    )
+                    Text(
+                        text = " / ${formatTimestampMmSs(safeDurationMs)}",
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontSize = 11.sp,
+                        color = CapTextTimestamp
+                    )
+                }
             }
 
             // Right: Timeline Zoom Controls
@@ -231,16 +262,18 @@ fun CaptionTimeline(
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(86.dp)
+                .height(94.dp)
                 .background(CapBackground)
                 .border(0.5.dp, CapDivider)
                 .pointerInput(pxPerSecDp) {
                     val pxPerMs = with(density) { pxPerSecDp.dp.toPx() } / 1000f
                     detectHorizontalDragGestures { change, dragAmount ->
-                        change.consume()
-                        val deltaMs = (-dragAmount / pxPerMs.coerceAtLeast(0.001f)).toLong()
-                        val target = (latestPlaybackMs + deltaMs).coerceIn(0L, latestDurationMs)
-                        latestOnSeek(target)
+                        if (draggingSegmentId == null) {
+                            change.consume()
+                            val deltaMs = (-dragAmount / pxPerMs.coerceAtLeast(0.001f)).toLong()
+                            val target = (latestPlaybackMs + deltaMs).coerceIn(0L, latestDurationMs)
+                            latestOnSeek(target)
+                        }
                     }
                 }
                 .testTag("caption_timeline_track")
@@ -256,7 +289,6 @@ fun CaptionTimeline(
             // Background ruler ticks + video base track strip
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val rulerHeight = 22.dp.toPx()
-                // Ruler strip background
                 drawRect(
                     color = CapSurfaceElevated,
                     topLeft = Offset.Zero,
@@ -281,7 +313,6 @@ fun CaptionTimeline(
                             end = Offset(x, rulerHeight),
                             strokeWidth = 1.5f
                         )
-                        // subtle vertical grid line in track
                         drawLine(
                             color = CapDivider.copy(alpha = 0.55f),
                             start = Offset(x, rulerHeight),
@@ -289,7 +320,6 @@ fun CaptionTimeline(
                             strokeWidth = 1f
                         )
                     }
-                    // sub-tick midway
                     val midT = t + tickStepMs / 2
                     if (midT <= safeDurationMs) {
                         val mx = centerPx + (midT - playbackMs) * pxPerMs
@@ -307,7 +337,7 @@ fun CaptionTimeline(
 
                 // Video duration span bar (0..durationMs)
                 val barTop = rulerHeight + 6.dp.toPx()
-                val barHeight = 10.dp.toPx()
+                val barHeight = 9.dp.toPx()
                 val vx1 = (centerPx + (0L - playbackMs) * pxPerMs).coerceIn(0f, size.width)
                 val vx2 = (centerPx + (safeDurationMs - playbackMs) * pxPerMs).coerceIn(0f, size.width)
                 if (vx2 > vx1) {
@@ -345,15 +375,16 @@ fun CaptionTimeline(
 
             // Caption Segment Blocks Layer
             val trackTopPx = with(density) { 42.dp.roundToPx() }
-            val trackHeightDp = 36.dp
+            val trackHeightDp = 42.dp
 
             segments.forEach { seg ->
                 if (seg.end < visibleStartMs - 1000L || seg.start > visibleEndMs + 1000L) return@forEach
 
                 val xStartPx = centerPx + (seg.start - playbackMs) * pxPerMs
-                val widthPx = ((seg.end - seg.start).coerceAtLeast(120L) * pxPerMs).coerceAtLeast(with(density) { 36.dp.toPx() })
+                val widthPx = ((seg.end - seg.start).coerceAtLeast(150L) * pxPerMs).coerceAtLeast(with(density) { 42.dp.toPx() })
                 val isCurrent = playbackMs in seg.start..seg.end
                 val isSelected = seg.id == selectedSegmentId
+                val isMoving = seg.id == draggingSegmentId
                 val widthDp = with(density) { widthPx.toDp() }
                 val blockText = seg.words.joinToString(" ") { it.visibleText }
 
@@ -363,51 +394,107 @@ fun CaptionTimeline(
 
                 Box(
                     modifier = Modifier
-                        .offset { IntOffset(xStartPx.roundToInt(), trackTopPx) }
+                        .zIndex(if (isMoving) 10f else if (isSelected) 4f else 1f)
+                        .offset {
+                            IntOffset(
+                                xStartPx.roundToInt(),
+                                trackTopPx + if (isMoving) with(density) { (-4).dp.roundToPx() } else 0
+                            )
+                        }
                         .width(widthDp)
                         .height(trackHeightDp)
-                        .clip(RoundedCornerShape(8.dp))
+                        .then(
+                            if (isMoving) Modifier.shadow(8.dp, RoundedCornerShape(9.dp))
+                            else Modifier
+                        )
+                        .clip(RoundedCornerShape(9.dp))
                         .background(
                             when {
+                                isMoving -> Color(0xFF3E3519)
                                 isSelected -> CapActiveSegment
                                 isCurrent -> Color(0xFF1F3840)
                                 else -> CapChip
                             }
                         )
                         .border(
-                            width = if (isSelected) 1.5.dp else 1.dp,
+                            width = if (isMoving) 2.dp else if (isSelected) 1.5.dp else 1.dp,
                             color = when {
+                                isMoving -> CapSelectionYellow
                                 isSelected -> CapSelectionYellow
                                 isCurrent -> CapAccentCyan
                                 else -> CapDivider
                             },
-                            shape = RoundedCornerShape(8.dp)
+                            shape = RoundedCornerShape(9.dp)
                         )
                         .clickable {
                             onSelectSegment(seg)
                             onSeekTo(seg.start)
                         }
+                        .pointerInput(seg.id, pxPerMs) {
+                            detectDragGesturesAfterLongPress(
+                                onDragStart = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    dragStartBase = latestSeg.start
+                                    dragEndBase = latestSeg.end
+                                    draggingSegmentId = latestSeg.id
+                                    draggingRangeLabel = "${formatTimestampDetailed(dragStartBase)} → ${formatTimestampDetailed(dragEndBase)}"
+                                    latestOnSelect(latestSeg)
+                                    latestOnMoveStart(latestSeg.id)
+                                },
+                                onDragEnd = {
+                                    draggingSegmentId = null
+                                    draggingRangeLabel = ""
+                                },
+                                onDragCancel = {
+                                    draggingSegmentId = null
+                                    draggingRangeLabel = ""
+                                },
+                                onDrag = { change, dragAmount ->
+                                    change.consume()
+                                    val duration = (dragEndBase - dragStartBase).coerceAtLeast(200L)
+                                    val deltaMs = (dragAmount.x / pxPerMs.coerceAtLeast(0.001f)).toLong()
+                                    val nextStart = (dragStartBase + deltaMs)
+                                        .coerceIn(0L, (latestDurationMs - duration).coerceAtLeast(0L))
+                                    dragStartBase = nextStart
+                                    dragEndBase = nextStart + duration
+                                    draggingRangeLabel = "${formatTimestampDetailed(dragStartBase)} → ${formatTimestampDetailed(dragEndBase)}"
+                                    latestOnMove(latestSeg.id, nextStart)
+                                }
+                            )
+                        }
                 ) {
-                    Text(
-                        text = blockText,
-                        fontSize = 11.sp,
-                        fontWeight = if (isSelected || isCurrent) FontWeight.SemiBold else FontWeight.Normal,
-                        color = CapTextPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                    Row(
                         modifier = Modifier
                             .align(Alignment.CenterStart)
-                            .padding(horizontal = if (isSelected) 10.dp else 7.dp)
-                    )
+                            .padding(horizontal = if (isSelected) 12.dp else 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        if (isSelected || isMoving) {
+                            Icon(
+                                imageVector = Icons.Rounded.DragIndicator,
+                                contentDescription = "Hold and drag to move",
+                                tint = CapSelectionYellow.copy(alpha = 0.85f),
+                                modifier = Modifier.size(13.dp)
+                            )
+                        }
+                        Text(
+                            text = blockText,
+                            fontSize = 11.sp,
+                            fontWeight = if (isSelected || isCurrent || isMoving) FontWeight.SemiBold else FontWeight.Normal,
+                            color = CapTextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
 
-                    // Left Trim Handle (visible when selected)
-                    if (isSelected) {
+                    // Left Trim Handle (visible when selected, thumb-friendly width)
+                    if (isSelected && !isMoving) {
                         Box(
                             modifier = Modifier
                                 .align(Alignment.CenterStart)
-                                .width(10.dp)
+                                .width(20.dp)
                                 .fillMaxHeight()
-                                .background(CapSelectionYellow)
                                 .pointerInput(seg.id, pxPerMs) {
                                     detectDragGestures(
                                         onDragStart = {
@@ -424,15 +511,22 @@ fun CaptionTimeline(
                                         }
                                     )
                                 }
-                        )
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.CenterStart)
+                                    .width(9.dp)
+                                    .fillMaxHeight()
+                                    .background(CapSelectionYellow)
+                            )
+                        }
 
                         // Right Trim Handle
                         Box(
                             modifier = Modifier
                                 .align(Alignment.CenterEnd)
-                                .width(10.dp)
+                                .width(20.dp)
                                 .fillMaxHeight()
-                                .background(CapSelectionYellow)
                                 .pointerInput(seg.id, pxPerMs) {
                                     detectDragGestures(
                                         onDragStart = {
@@ -449,7 +543,15 @@ fun CaptionTimeline(
                                         }
                                     )
                                 }
-                        )
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.CenterEnd)
+                                    .width(9.dp)
+                                    .fillMaxHeight()
+                                    .background(CapSelectionYellow)
+                            )
+                        }
                     }
                 }
             }
@@ -471,6 +573,19 @@ fun CaptionTimeline(
                     strokeWidth = 2.dp.toPx()
                 )
             }
+
+            // Subtle helper pill when captions are present & not dragging
+            if (segments.isNotEmpty() && draggingSegmentId == null) {
+                Text(
+                    text = "Hold & drag caption to move",
+                    fontSize = 9.sp,
+                    color = CapTextTimestamp,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = 6.dp, bottom = 2.dp)
+                )
+            }
         }
     }
 }
+

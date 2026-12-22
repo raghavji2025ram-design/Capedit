@@ -382,12 +382,17 @@ fun StudioStyleTab(
     fonts: List<CustomFont>,
     applyToSelectedOnly: Boolean,
     selectedWordCount: Int,
+    activeSegment: Segment? = null,
     onToggleScope: (Boolean) -> Unit,
     onUpdateStyle: ((Style) -> Style) -> Unit,
     onImportFont: () -> Unit,
     onDeleteFont: (CustomFont) -> Unit,
     onOpenColorPicker: (ColorTarget, Style) -> Unit,
     onOpenGlowColorPicker: () -> Unit,
+    onBeginBoxResize: () -> Unit = {},
+    onUpdateBoxSize: (segmentId: String, widthFraction: Float?, heightScale: Float?) -> Unit = { _, _, _ -> },
+    onResetBoxSize: (segmentId: String) -> Unit = {},
+    onApplyBoxToAll: (segmentId: String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -660,10 +665,10 @@ fun StudioStyleTab(
             }
         }
 
-        // ---- 7. Text Glow (explicit None option) ----
+        // ---- 7. Text Glow (always-visible smooth slider 5%–250% + presets) ----
         StyleEffectCard(
             title = "Text glow",
-            statusText = if (!style.glow) "None" else "${(style.glowIntensity * 100).roundToInt()}%",
+            statusText = if (!style.glow) "Off" else "${(style.glowIntensity * 100).roundToInt()}%",
             accentActive = style.glow,
             trailing = {
                 ColorMiniSwatchButton(
@@ -675,32 +680,137 @@ fun StudioStyleTab(
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
-                EffectPresetChip("None", !style.glow, Modifier.weight(1f)) {
+                EffectPresetChip("Off", !style.glow, Modifier.weight(1f)) {
                     onUpdateStyle { it.copy(glow = false) }
                 }
                 EffectPresetChip("Soft", style.glow && style.glowIntensity < 0.65f, Modifier.weight(1f)) {
                     onUpdateStyle { it.copy(glow = true, glowIntensity = 0.45f) }
                 }
-                EffectPresetChip("Neon", style.glow && style.glowIntensity in 0.65f..1.05f, Modifier.weight(1f)) {
-                    onUpdateStyle { it.copy(glow = true, glowIntensity = 0.85f) }
+                EffectPresetChip("Neon", style.glow && style.glowIntensity in 0.65f..1.15f, Modifier.weight(1f)) {
+                    onUpdateStyle { it.copy(glow = true, glowIntensity = 0.90f) }
                 }
-                EffectPresetChip("Max", style.glow && style.glowIntensity > 1.05f, Modifier.weight(1f)) {
-                    onUpdateStyle { it.copy(glow = true, glowIntensity = 1.35f) }
+                EffectPresetChip("Max", style.glow && style.glowIntensity in 1.16f..1.8f, Modifier.weight(1f)) {
+                    onUpdateStyle { it.copy(glow = true, glowIntensity = 1.45f) }
+                }
+                EffectPresetChip("Ultra", style.glow && style.glowIntensity > 1.8f, Modifier.weight(1f)) {
+                    onUpdateStyle { it.copy(glow = true, glowIntensity = 2.2f) }
                 }
             }
-            if (style.glow) {
-                Slider(
-                    value = style.glowIntensity.coerceIn(0.2f, 1.5f),
-                    onValueChange = { gi -> onUpdateStyle { it.copy(glowIntensity = gi) } },
-                    valueRange = 0.2f..1.5f,
-                    colors = SliderDefaults.colors(thumbColor = CapSelectionYellow, activeTrackColor = CapSelectionYellow)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Glow intensity", fontSize = 11.sp, color = CapTextSecondary)
+                Text(
+                    text = if (style.glow) "${(style.glowIntensity.coerceIn(0.05f, 2.5f) * 100).roundToInt()}%" else "0%",
+                    fontFamily = JetBrainsMonoFontFamily,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (style.glow) CapSelectionYellow else CapTextTimestamp
                 )
+            }
+            Slider(
+                value = if (style.glow) style.glowIntensity.coerceIn(0.05f, 2.5f) else 0f,
+                onValueChange = { gi ->
+                    if (gi <= 0.03f) {
+                        onUpdateStyle { it.copy(glow = false) }
+                    } else {
+                        onUpdateStyle { it.copy(glow = true, glowIntensity = gi.coerceIn(0.05f, 2.5f)) }
+                    }
+                },
+                valueRange = 0f..2.5f,
+                colors = SliderDefaults.colors(thumbColor = CapSelectionYellow, activeTrackColor = CapSelectionYellow),
+                modifier = Modifier.testTag("style_glow_slider")
+            )
+        }
+
+        // ---- 8. Text Box Width & Height (Per Line) ----
+        if (activeSegment != null) {
+            val boxW = com.example.data.model.effectiveBoxWidthFraction(activeSegment)
+            val boxH = com.example.data.model.effectiveBoxHeightScale(activeSegment)
+            var sizeUndoPushed by remember(activeSegment.id) { mutableStateOf(false) }
+            StyleEffectCard(
+                title = "Text box size (this line)",
+                statusText = "${(boxW * 100).roundToInt()}% × ${(boxH * 100).roundToInt()}%",
+                accentActive = activeSegment.boxWidthFraction != null || activeSegment.boxHeightScale != null
+            ) {
+                Text(
+                    text = "Each line moves & resizes independently on the video.",
+                    fontSize = 10.sp,
+                    color = CapTextTimestamp
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("Box width", fontSize = 11.sp, color = CapTextSecondary)
+                    Text(
+                        "${(boxW * 100).roundToInt()}%",
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = CapAccentCyan
+                    )
+                }
+                Slider(
+                    value = boxW,
+                    onValueChange = { w ->
+                        if (!sizeUndoPushed) {
+                            onBeginBoxResize()
+                            sizeUndoPushed = true
+                        }
+                        onUpdateBoxSize(activeSegment.id, w, null)
+                    },
+                    onValueChangeFinished = { sizeUndoPushed = false },
+                    valueRange = 0.28f..1.0f,
+                    colors = SliderDefaults.colors(thumbColor = CapAccentCyan, activeTrackColor = CapAccentCyan),
+                    modifier = Modifier.testTag("box_width_slider")
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("Box height / line spacing", fontSize = 11.sp, color = CapTextSecondary)
+                    Text(
+                        "${(boxH * 100).roundToInt()}%",
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = CapSelectionYellow
+                    )
+                }
+                Slider(
+                    value = boxH,
+                    onValueChange = { h ->
+                        if (!sizeUndoPushed) {
+                            onBeginBoxResize()
+                            sizeUndoPushed = true
+                        }
+                        onUpdateBoxSize(activeSegment.id, null, h)
+                    },
+                    onValueChangeFinished = { sizeUndoPushed = false },
+                    valueRange = 0.6f..2.4f,
+                    colors = SliderDefaults.colors(thumbColor = CapSelectionYellow, activeTrackColor = CapSelectionYellow),
+                    modifier = Modifier.testTag("box_height_slider")
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    EffectPresetChip("Apply pos/size to all", false, Modifier.weight(1.4f)) {
+                        onApplyBoxToAll(activeSegment.id)
+                    }
+                    EffectPresetChip("Reset size", false, Modifier.weight(1f)) {
+                        onResetBoxSize(activeSegment.id)
+                    }
+                }
             }
         }
 
-        // ---- 8. Drop Shadow (explicit None option) ----
+        // ---- 9. Drop Shadow (explicit None option) ----
         StyleEffectCard(
             title = "Shadow",
             statusText = if (style.shadow) "Soft" else "None",

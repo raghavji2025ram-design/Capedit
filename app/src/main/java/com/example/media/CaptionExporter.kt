@@ -311,11 +311,13 @@ object CaptionExporter {
 
         for (seg in project.segments.sortedBy { it.start.coerceAtLeast(0L) }) {
             if (seg.words.isEmpty()) continue
+            val posX = (assW * (0.5f + com.example.data.model.effectiveBoxOffsetX(seg, project))).toInt()
+            val posY = (assH * (0.5f + com.example.data.model.effectiveBoxOffsetY(seg, project))).toInt()
             val safeStart = seg.start.coerceAtLeast(0L)
             val safeEnd = seg.end.coerceAtLeast(safeStart + 100L)
             val assRot = -g.rotationDeg // ASS rotation is CCW-positive
             val rotTag = if (kotlin.math.abs(assRot) > 0.1f) String.format(Locale.US, "\\frz%.1f", assRot) else ""
-            val blurTag = if (g.glow) String.format(Locale.US, "\\blur%.1f", 3.5f * g.glowIntensity.coerceIn(0.2f, 1.5f)) else ""
+            val blurTag = if (g.glow) String.format(Locale.US, "\\blur%.1f", 3.5f * g.glowIntensity.coerceIn(0.05f, 2.5f)) else ""
             val isRightDir = seg.animationDirection == com.example.data.model.CaptionAnimationDirection.RIGHT
             val speed = seg.animationSpeed.coerceIn(0.25f, 4.0f)
             val animDur = (seg.animationDurationMs.coerceIn(1L, 10_000L) / speed).toLong().coerceIn(1L, 40_000L)

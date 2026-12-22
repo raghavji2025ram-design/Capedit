@@ -12,6 +12,10 @@ import com.example.data.model.Project
 import com.example.data.model.Style
 import com.example.data.model.Word
 import com.example.data.model.cubicBezierEase
+import com.example.data.model.effectiveBoxHeightScale
+import com.example.data.model.effectiveBoxOffsetX
+import com.example.data.model.effectiveBoxOffsetY
+import com.example.data.model.effectiveBoxWidthFraction
 import com.example.data.model.effectiveStyleFor
 import com.example.data.model.evaluateKeyframes
 import com.example.data.model.parseHexColorInt
@@ -47,12 +51,16 @@ object CaptionCanvasRenderer {
         if (segment.words.isEmpty()) return
 
         val scaleFactor = canvasWidth / 360f
+        val segOffsetX = effectiveBoxOffsetX(segment, project)
+        val segOffsetY = effectiveBoxOffsetY(segment, project)
+        val segWidthFrac = effectiveBoxWidthFraction(segment)
+        val segHeightScale = effectiveBoxHeightScale(segment)
         val segCurve = segment.easingCurve
         val kf = evaluateKeyframes(segment, timeMs, segCurve)
         val combinedRotDeg = project.globalStyle.rotationDeg + kf.rotationDeg
         val rotRad = Math.toRadians(combinedRotDeg.toDouble())
-        val maxLineWidth = (canvasWidth * 0.88f) * kotlin.math.abs(cos(rotRad)).toFloat() +
-            (canvasHeight * 0.90f) * kotlin.math.abs(sin(rotRad)).toFloat()
+        val maxLineWidth = (canvasWidth * segWidthFrac) * kotlin.math.abs(cos(rotRad)).toFloat() +
+            (canvasHeight * segWidthFrac.coerceAtLeast(0.32f)) * kotlin.math.abs(sin(rotRad)).toFloat()
         val spaceBase = 10f * scaleFactor
 
         val segElapsed = (timeMs - segment.start).coerceAtLeast(0L)
@@ -125,14 +133,15 @@ object CaptionCanvasRenderer {
         }
         if (currentLine.isNotEmpty()) lines.add(currentLine)
 
+        val extraLineGap = 10f * scaleFactor * segHeightScale
         val lineHeights = lines.map { line ->
             val maxHeight = line.maxOf { it.descent - it.ascent }
-            maxHeight + 10f * scaleFactor
+            maxHeight + extraLineGap
         }
         val totalHeight = lineHeights.sum()
 
-        val centerX = canvasWidth * (0.5f + project.boxOffsetX + kf.offsetX)
-        val centerY = canvasHeight * (0.5f + project.boxOffsetY + kf.offsetY)
+        val centerX = canvasWidth * (0.5f + segOffsetX + kf.offsetX)
+        val centerY = canvasHeight * (0.5f + segOffsetY + kf.offsetY)
 
         canvas.save()
         // Apply global + keyframe transform around caption box center; each word animates smoothly individually
@@ -275,10 +284,14 @@ object CaptionCanvasRenderer {
                 canvas.scale(wScale, wScale)
                 canvas.translate(-wordCenterX, -wordCenterY)
 
+                val boxPaint = paint.apply {
+                    reset()
+                    isAntiAlias = true
+                }
                 val drawX = cursorX + wOffsetX
                 val drawY = baselineY + wOffsetY
                 val padX = 5f * scaleFactor
-                val padY = 3f * scaleFactor
+                val padY = 3f * scaleFactor * segHeightScale.coerceIn(0.8f, 1.8f)
 
                 val rect = RectF(
                     drawX - padX,
@@ -290,125 +303,116 @@ object CaptionCanvasRenderer {
 
                 // Background box fill
                 if (!st.boxColor.isNullOrBlank()) {
-                    val boxPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                        style = Paint.Style.FILL
-                        color = applyAlpha(parseHexColorInt(st.boxColor, Color.BLACK), wordAlpha)
-                    }
+                    boxPaint.style = Paint.Style.FILL
+                    boxPaint.color = applyAlpha(parseHexColorInt(st.boxColor, Color.BLACK), wordAlpha)
                     canvas.drawRoundRect(rect, radius, radius, boxPaint)
                 }
 
                 // Independent box border stroke
                 if (st.boxBorderWidth > 0.1f) {
-                    val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                        style = Paint.Style.STROKE
-                        strokeWidth = st.boxBorderWidth * scaleFactor * 0.9f
-                        color = applyAlpha(
-                            parseHexColorInt(st.boxBorderColor ?: st.outlineColor, Color.WHITE),
-                            wordAlpha
-                        )
-                    }
-                    canvas.drawRoundRect(rect, radius, radius, borderPaint)
+                    boxPaint.style = Paint.Style.STROKE
+                    boxPaint.strokeWidth = st.boxBorderWidth * scaleFactor * 0.9f
+                    boxPaint.color = applyAlpha(
+                        parseHexColorInt(st.boxBorderColor ?: st.outlineColor, Color.WHITE),
+                        wordAlpha
+                    )
+                    canvas.drawRoundRect(rect, radius, radius, boxPaint)
                 }
 
                 val tf = FontManager.getAndroidTypeface(context, st.fontFamily, st.bold, st.italic)
 
-                // Multi-layer glow pass matching Compose preview (plus GLOW_PULSE boost)
+                // Multi-layer glow pass matching Compose preview (supports up to 250% intensity + GLOW_PULSE boost)
                 if (st.glow || wGlowBoost > 0.05f) {
-                    val strength = (if (st.glow) st.glowIntensity else 0.45f).coerceIn(0.1f, 1.5f) + wGlowBoost * 0.65f
+                    val strength = (if (st.glow) st.glowIntensity else 0.45f).coerceIn(0.05f, 2.5f) + wGlowBoost * 0.65f
                     val glowRgb = parseHexColorInt(
                         st.glowColor ?: st.gradientStart ?: st.textColor,
                         Color.WHITE
                     )
-                    val outerGlow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                        typeface = tf
-                        textSize = mw.textSizePx
-                        style = Paint.Style.FILL
-                        color = applyAlpha(glowRgb, wordAlpha * (0.72f * strength).coerceAtMost(0.95f))
-                        setShadowLayer(22f * strength * scaleFactor, 0f, 0f, color)
-                    }
-                    canvas.drawText(mw.text, drawX, drawY, outerGlow)
+                    boxPaint.reset()
+                    boxPaint.isAntiAlias = true
+                    boxPaint.typeface = tf
+                    boxPaint.textSize = mw.textSizePx
+                    boxPaint.style = Paint.Style.FILL
+                    boxPaint.color = applyAlpha(glowRgb, wordAlpha * (0.72f * strength).coerceAtMost(0.95f))
+                    boxPaint.setShadowLayer(22f * strength.coerceAtMost(2.5f) * scaleFactor, 0f, 0f, boxPaint.color)
+                    canvas.drawText(mw.text, drawX, drawY, boxPaint)
 
-                    val innerGlow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                        typeface = tf
-                        textSize = mw.textSizePx
-                        style = Paint.Style.FILL
-                        color = applyAlpha(glowRgb, wordAlpha * (0.55f * strength).coerceAtMost(0.85f))
-                        setShadowLayer(10f * strength * scaleFactor, 0f, 0f, color)
-                    }
-                    canvas.drawText(mw.text, drawX, drawY, innerGlow)
+                    boxPaint.color = applyAlpha(glowRgb, wordAlpha * (0.55f * strength).coerceAtMost(0.85f))
+                    boxPaint.setShadowLayer(10f * strength.coerceAtMost(2.5f) * scaleFactor, 0f, 0f, boxPaint.color)
+                    canvas.drawText(mw.text, drawX, drawY, boxPaint)
                 }
 
                 // Soft Blur focus pass matching Compose preview
                 if (wBlur > 0.04f) {
                     val blurRgb = parseHexColorInt(st.textColor, Color.WHITE)
-                    val blurPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                        typeface = tf
-                        textSize = mw.textSizePx
-                        style = Paint.Style.FILL
-                        color = applyAlpha(blurRgb, wordAlpha * (wBlur * 0.45f).coerceAtMost(0.45f))
-                        setShadowLayer(wBlur * 22f * scaleFactor, 0f, 0f, color)
-                    }
-                    canvas.drawText(mw.text, drawX, drawY, blurPaint)
+                    boxPaint.reset()
+                    boxPaint.isAntiAlias = true
+                    boxPaint.typeface = tf
+                    boxPaint.textSize = mw.textSizePx
+                    boxPaint.style = Paint.Style.FILL
+                    boxPaint.color = applyAlpha(blurRgb, wordAlpha * (wBlur * 0.45f).coerceAtMost(0.45f))
+                    boxPaint.setShadowLayer(wBlur * 22f * scaleFactor, 0f, 0f, boxPaint.color)
+                    canvas.drawText(mw.text, drawX, drawY, boxPaint)
                 }
 
                 // Outline stroke pass
                 if (st.outlineWidth > 0.1f) {
-                    val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                        typeface = tf
-                        textSize = mw.textSizePx
-                        style = Paint.Style.STROKE
-                        strokeJoin = Paint.Join.ROUND
-                        strokeCap = Paint.Cap.ROUND
-                        strokeWidth = st.outlineWidth * scaleFactor * 1.4f
-                        color = applyAlpha(parseHexColorInt(st.outlineColor, Color.BLACK), wordAlpha)
-                        if (st.shadow) {
-                            setShadowLayer(
-                                4f * scaleFactor,
-                                0f,
-                                2f * scaleFactor,
-                                applyAlpha(Color.BLACK, wordAlpha * 0.75f)
-                            )
-                        }
-                    }
-                    canvas.drawText(mw.text, drawX, drawY, strokePaint)
-                }
-
-                // Fill pass (Solid or Gradient)
-                val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    typeface = tf
-                    textSize = mw.textSizePx
-                    style = Paint.Style.FILL
-                    isUnderlineText = st.underline
-                    if (st.hasGradient) {
-                        val rad = Math.toRadians(st.gradientAngle.toDouble())
-                        val halfDiag = hypot(mw.width * 0.5, (mw.descent - mw.ascent) * 0.5).toFloat()
-                            .coerceAtLeast(1f)
-                        val dx = cos(rad).toFloat() * halfDiag
-                        val dy = sin(rad).toFloat() * halfDiag
-                        val c1 = applyAlpha(parseHexColorInt(st.gradientStart, Color.WHITE), wordAlpha)
-                        val c2 = applyAlpha(parseHexColorInt(st.gradientEnd, Color.YELLOW), wordAlpha)
-                        shader = LinearGradient(
-                            wordCenterX - dx,
-                            wordCenterY - dy,
-                            wordCenterX + dx,
-                            wordCenterY + dy,
-                            c1,
-                            c2,
-                            Shader.TileMode.CLAMP
-                        )
-                    } else {
-                        color = applyAlpha(parseHexColorInt(st.textColor, Color.WHITE), wordAlpha)
-                    }
-                    if (st.shadow && st.outlineWidth <= 0.1f) {
-                        setShadowLayer(
-                            5f * scaleFactor,
+                    boxPaint.reset()
+                    boxPaint.isAntiAlias = true
+                    boxPaint.typeface = tf
+                    boxPaint.textSize = mw.textSizePx
+                    boxPaint.style = Paint.Style.STROKE
+                    boxPaint.strokeJoin = Paint.Join.ROUND
+                    boxPaint.strokeCap = Paint.Cap.ROUND
+                    boxPaint.strokeWidth = st.outlineWidth * scaleFactor * 1.4f
+                    boxPaint.color = applyAlpha(parseHexColorInt(st.outlineColor, Color.BLACK), wordAlpha)
+                    if (st.shadow) {
+                        boxPaint.setShadowLayer(
+                            4f * scaleFactor,
                             0f,
                             2f * scaleFactor,
                             applyAlpha(Color.BLACK, wordAlpha * 0.75f)
                         )
                     }
+                    canvas.drawText(mw.text, drawX, drawY, boxPaint)
                 }
-                canvas.drawText(mw.text, drawX, drawY, fillPaint)
+
+                // Fill pass (Solid or Gradient)
+                boxPaint.reset()
+                boxPaint.isAntiAlias = true
+                boxPaint.typeface = tf
+                boxPaint.textSize = mw.textSizePx
+                boxPaint.style = Paint.Style.FILL
+                boxPaint.isUnderlineText = st.underline
+                if (st.hasGradient) {
+                    val rad = Math.toRadians(st.gradientAngle.toDouble())
+                    val halfDiag = hypot(mw.width * 0.5, (mw.descent - mw.ascent) * 0.5).toFloat()
+                        .coerceAtLeast(1f)
+                    val dx = cos(rad).toFloat() * halfDiag
+                    val dy = sin(rad).toFloat() * halfDiag
+                    val c1 = applyAlpha(parseHexColorInt(st.gradientStart, Color.WHITE), wordAlpha)
+                    val c2 = applyAlpha(parseHexColorInt(st.gradientEnd, Color.YELLOW), wordAlpha)
+                    boxPaint.shader = LinearGradient(
+                        wordCenterX - dx,
+                        wordCenterY - dy,
+                        wordCenterX + dx,
+                        wordCenterY + dy,
+                        c1,
+                        c2,
+                        Shader.TileMode.CLAMP
+                    )
+                } else {
+                    boxPaint.color = applyAlpha(parseHexColorInt(st.textColor, Color.WHITE), wordAlpha)
+                }
+                if (st.shadow && st.outlineWidth <= 0.1f) {
+                    boxPaint.setShadowLayer(
+                        5f * scaleFactor,
+                        0f,
+                        2f * scaleFactor,
+                        applyAlpha(Color.BLACK, wordAlpha * 0.75f)
+                    )
+                }
+                canvas.drawText(mw.text, drawX, drawY, boxPaint)
 
                 canvas.restore()
                 cursorX += mw.width + spaceBase

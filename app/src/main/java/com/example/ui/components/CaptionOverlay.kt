@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -59,6 +61,10 @@ import com.example.data.model.CaptionAnimation
 import com.example.data.model.Project
 import com.example.data.model.Style
 import com.example.data.model.cubicBezierEase
+import com.example.data.model.effectiveBoxHeightScale
+import com.example.data.model.effectiveBoxOffsetX
+import com.example.data.model.effectiveBoxOffsetY
+import com.example.data.model.effectiveBoxWidthFraction
 import com.example.data.model.effectiveStyleFor
 import com.example.data.model.evaluateKeyframes
 import com.example.data.model.parseHexColor
@@ -84,6 +90,8 @@ fun CaptionOverlay(
     selectedWordIds: Set<String>,
     onDragStart: () -> Unit = {},
     onDragOffset: (Float, Float) -> Unit,
+    onResizeStart: () -> Unit = {},
+    onResizeBox: (segmentId: String, widthFraction: Float?, heightScale: Float?) -> Unit = { _, _, _ -> },
     onRotateStart: () -> Unit = {},
     onRotateChange: (Float) -> Unit = {},
     onToggleRotationLock: () -> Unit = {},
@@ -96,30 +104,42 @@ fun CaptionOverlay(
     if (activeSegment.words.isEmpty()) return
 
     val density = LocalDensity.current
-    val latestOffsetX by rememberUpdatedState(project.boxOffsetX)
-    val latestOffsetY by rememberUpdatedState(project.boxOffsetY)
+    val segOffsetX = effectiveBoxOffsetX(activeSegment, project)
+    val segOffsetY = effectiveBoxOffsetY(activeSegment, project)
+    val segWidthFrac = effectiveBoxWidthFraction(activeSegment)
+    val segHeightScale = effectiveBoxHeightScale(activeSegment)
+
+    val latestOffsetX by rememberUpdatedState(segOffsetX)
+    val latestOffsetY by rememberUpdatedState(segOffsetY)
+    val latestWidthFrac by rememberUpdatedState(segWidthFrac)
+    val latestHeightScale by rememberUpdatedState(segHeightScale)
+    val latestSegmentId by rememberUpdatedState(activeSegment.id)
     val latestRotation by rememberUpdatedState(project.globalStyle.rotationDeg)
     val latestLocked by rememberUpdatedState(project.globalStyle.rotationLocked)
     val latestOnDragStart by rememberUpdatedState(onDragStart)
     val latestOnDragOffset by rememberUpdatedState(onDragOffset)
+    val latestOnResizeStart by rememberUpdatedState(onResizeStart)
+    val latestOnResizeBox by rememberUpdatedState(onResizeBox)
     val latestOnRotateStart by rememberUpdatedState(onRotateStart)
     val latestOnRotateChange by rememberUpdatedState(onRotateChange)
 
     var isRotating by remember { mutableStateOf(false) }
     var isDraggingBox by remember { mutableStateOf(false) }
+    var isResizingBox by remember { mutableStateOf(false) }
 
     val boxRotationDeg = project.globalStyle.rotationDeg
     val isLocked = project.globalStyle.rotationLocked
     val (_, isSnappedCardinal) = snapRotationAngle(boxRotationDeg, thresholdDeg = 0.6f)
-    val isCenteredX = abs(project.boxOffsetX) <= 0.015f
-    val isCenteredY = abs(project.boxOffsetY) <= 0.015f
+    val isCenteredX = abs(segOffsetX) <= 0.015f
+    val isCenteredY = abs(segOffsetY) <= 0.015f
+    val guideDashEffect = remember { PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f) }
 
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .then(
                 if (showBoundingBox) {
-                    Modifier.pointerInput(project.id) {
+                    Modifier.pointerInput(project.id, activeSegment.id) {
                         var rawDragX = 0f
                         var rawDragY = 0f
                         detectDragGestures(
@@ -150,18 +170,18 @@ fun CaptionOverlay(
         val containerMaxHeight = maxHeight
         val boxW = with(density) { containerMaxWidth.toPx() }
         val boxH = with(density) { containerMaxHeight.toPx() }
-        // Compute true available span along the rotated text axis so ±90° text never gets squeezed or cut off
+        // Compute true available span along the rotated text axis respecting this segment's box width
         val rotRad = Math.toRadians(boxRotationDeg.toDouble())
         val rotCos = abs(cos(rotRad)).toFloat()
         val rotSin = abs(sin(rotRad)).toFloat()
-        val rotatedMaxWidth = (containerMaxWidth * 0.90f) * rotCos + (containerMaxHeight * 0.92f) * rotSin
+        val rotatedMaxWidth = (containerMaxWidth * segWidthFrac) * rotCos +
+            (containerMaxHeight * segWidthFrac.coerceAtLeast(0.32f)) * rotSin
 
-        // Subtle alignment guide lines when dragging, rotating, or snapped near center/cardinal angles
-        if (showBoundingBox && (isDraggingBox || isRotating || (abs(boxRotationDeg) > 0.1f && isSnappedCardinal))) {
+        // Subtle alignment guide lines when dragging, rotating, resizing, or snapped near center/cardinal angles
+        if (showBoundingBox && (isDraggingBox || isRotating || isResizingBox || (abs(boxRotationDeg) > 0.1f && isSnappedCardinal))) {
             Canvas(modifier = Modifier.fillMaxSize()) {
-                val cx = size.width * (0.5f + project.boxOffsetX)
-                val cy = size.height * (0.5f + project.boxOffsetY)
-                val dash = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f)
+                val cx = size.width * (0.5f + segOffsetX)
+                val cy = size.height * (0.5f + segOffsetY)
                 val guideColor = if (isSnappedCardinal && isRotating) CapAccentCyan.copy(alpha = 0.78f)
                 else if (isDraggingBox && (isCenteredX || isCenteredY)) CapSelectionYellow.copy(alpha = 0.72f)
                 else Color.White.copy(alpha = 0.28f)
@@ -171,14 +191,14 @@ fun CaptionOverlay(
                     start = Offset(0f, cy),
                     end = Offset(size.width, cy),
                     strokeWidth = if (isDraggingBox && isCenteredY) 2f else 1.5f,
-                    pathEffect = dash
+                    pathEffect = guideDashEffect
                 )
                 drawLine(
                     color = if (isDraggingBox && isCenteredX) CapSelectionYellow.copy(alpha = 0.85f) else guideColor,
                     start = Offset(cx, 0f),
                     end = Offset(cx, size.height),
                     strokeWidth = if (isDraggingBox && isCenteredX) 2f else 1.5f,
-                    pathEffect = dash
+                    pathEffect = guideDashEffect
                 )
             }
         }
@@ -218,8 +238,11 @@ fun CaptionOverlay(
         val segCurve = activeSegment.easingCurve
         val kf = evaluateKeyframes(activeSegment, playbackMs, segCurve)
         val combinedRotationDeg = boxRotationDeg + kf.rotationDeg
-        val combinedOffsetX = project.boxOffsetX + kf.offsetX
-        val combinedOffsetY = project.boxOffsetY + kf.offsetY
+        val combinedOffsetX = segOffsetX + kf.offsetX
+        val combinedOffsetY = segOffsetY + kf.offsetY
+        val customBoxPadY = ((segHeightScale - 1f).coerceAtLeast(0f) * 18f * previewScale).dp
+        val lineGapDp = (3f * previewScale * segHeightScale).coerceIn(1f, 34f).dp
+        val boxMinHeightDp = if (segHeightScale > 1.02f) (34f * previewScale * segHeightScale).dp else 0.dp
 
         Box(
             modifier = Modifier
@@ -244,22 +267,24 @@ fun CaptionOverlay(
                 modifier = Modifier
                     .wrapContentWidth(unbounded = true)
                     .widthIn(max = rotatedMaxWidth)
+                    .heightIn(min = boxMinHeightDp)
                     .then(
                         if (showBoundingBox) {
                             val borderColor = when {
                                 isLocked -> CapAccentCyan.copy(alpha = 0.9f)
+                                isResizingBox -> CapAccentCyan
                                 isRotating && isSnappedCardinal -> CapAccentCyan
                                 else -> CapSelectionYellow.copy(alpha = 0.92f)
                             }
                             Modifier
                                 .border(
-                                    width = if (isRotating || isLocked) 1.5.dp else 1.dp,
+                                    width = if (isRotating || isLocked || isResizingBox) 1.5.dp else 1.dp,
                                     color = borderColor,
                                     shape = RoundedCornerShape(6.dp)
                                 )
-                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                                .padding(horizontal = 10.dp, vertical = 6.dp + customBoxPadY)
                         } else {
-                            Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
+                            Modifier.padding(horizontal = 6.dp, vertical = 4.dp + customBoxPadY)
                         }
                     )
             ) {
@@ -269,7 +294,7 @@ fun CaptionOverlay(
                         (6f * previewScale).dp,
                         Alignment.CenterHorizontally
                     ),
-                    verticalArrangement = Arrangement.spacedBy((3f * previewScale).dp),
+                    verticalArrangement = Arrangement.spacedBy(lineGapDp),
                     modifier = Modifier.align(Alignment.Center)
                 ) {
                     activeSegment.words.forEachIndexed { wIdx, word ->
@@ -420,6 +445,7 @@ fun CaptionOverlay(
                                 displayText = shownText,
                                 style = st,
                                 previewScale = previewScale,
+                                heightScale = segHeightScale,
                                 softBlurAmount = wordBlur,
                                 glowPulseBoost = wordGlowBoost,
                                 modifier = Modifier.graphicsLayer {
@@ -466,6 +492,78 @@ fun CaptionOverlay(
                         fontSize = 9.sp,
                         fontWeight = FontWeight.Bold,
                         color = CapBackground
+                    )
+                }
+            }
+
+            // Right-edge Width Resize Handle (shown only when studio options are open)
+            if (showBoundingBox) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .offset(x = 14.dp)
+                        .size(width = 28.dp, height = 42.dp)
+                        .pointerInput(activeSegment.id) {
+                            var curW = 0.88f
+                            detectDragGestures(
+                                onDragStart = {
+                                    isResizingBox = true
+                                    curW = latestWidthFrac
+                                    latestOnResizeStart()
+                                },
+                                onDragEnd = { isResizingBox = false },
+                                onDragCancel = { isResizingBox = false },
+                                onDrag = { change, dragAmount ->
+                                    change.consume()
+                                    val delta = (dragAmount.x * 2f) / boxW.coerceAtLeast(1f)
+                                    curW = (curW + delta).coerceIn(0.28f, 1.0f)
+                                    latestOnResizeBox(latestSegmentId, curW, null)
+                                }
+                            )
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(width = 5.dp, height = 22.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(if (isResizingBox) CapAccentCyan else CapSelectionYellow)
+                            .border(1.dp, CapBackground, RoundedCornerShape(50))
+                    )
+                }
+
+                // Bottom-edge Height Resize Handle (shown only when studio options are open)
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .offset(y = 14.dp)
+                        .size(width = 44.dp, height = 28.dp)
+                        .pointerInput(activeSegment.id) {
+                            var curH = 1.0f
+                            detectDragGestures(
+                                onDragStart = {
+                                    isResizingBox = true
+                                    curH = latestHeightScale
+                                    latestOnResizeStart()
+                                },
+                                onDragEnd = { isResizingBox = false },
+                                onDragCancel = { isResizingBox = false },
+                                onDrag = { change, dragAmount ->
+                                    change.consume()
+                                    val delta = dragAmount.y / (boxH.coerceAtLeast(1f) * 0.28f)
+                                    curH = (curH + delta).coerceIn(0.6f, 2.4f)
+                                    latestOnResizeBox(latestSegmentId, null, curH)
+                                }
+                            )
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(width = 24.dp, height = 5.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(if (isResizingBox) CapAccentCyan else CapSelectionYellow)
+                            .border(1.dp, CapBackground, RoundedCornerShape(50))
                     )
                 }
             }
@@ -533,42 +631,46 @@ private fun StyledCaptionWord(
     displayText: String,
     style: Style,
     previewScale: Float,
+    heightScale: Float = 1.0f,
     softBlurAmount: Float = 0f,
     glowPulseBoost: Float = 0f,
     modifier: Modifier = Modifier
 ) {
     val fontSizeSp = (style.size * previewScale).coerceIn(7f, 44f).sp
-    val fontFamily = FontManager.getComposeFontFamily(style.fontFamily)
+    val fontFamily = remember(style.fontFamily) { FontManager.getComposeFontFamily(style.fontFamily) }
     val fontWeight = FontManager.composeFontWeight(style.bold)
     val fontStyle = if (style.italic) FontStyle.Italic else FontStyle.Normal
     val decoration = if (style.underline) TextDecoration.Underline else TextDecoration.None
 
-    val boxBg = style.boxColor?.let { parseHexColor(it, Color.Transparent) }
-    val fillColor = parseHexColor(style.textColor, Color.White)
-    val outlineColor = parseHexColor(style.outlineColor, Color.Black)
+    val boxBg = remember(style.boxColor) { style.boxColor?.let { parseHexColor(it, Color.Transparent) } }
+    val fillColor = remember(style.textColor) { parseHexColor(style.textColor, Color.White) }
+    val outlineColor = remember(style.outlineColor) { parseHexColor(style.outlineColor, Color.Black) }
     val glowHex = style.glowColor ?: style.gradientStart ?: style.textColor
-    val glowCol = parseHexColor(glowHex, Color.White)
+    val glowCol = remember(glowHex) { parseHexColor(glowHex, Color.White) }
     val effectiveGlow = style.glow || glowPulseBoost > 0.05f
-    val glowStrength = (if (style.glow) style.glowIntensity else 0.45f).coerceIn(0.1f, 1.5f) + glowPulseBoost * 0.65f
+    val glowStrength = (if (style.glow) style.glowIntensity else 0.45f).coerceIn(0.05f, 2.5f) + glowPulseBoost * 0.65f
+    val lineHeightSp = fontSizeSp * (1.24f * heightScale.coerceIn(0.6f, 2.4f))
 
-    val textBrush: Brush? = if (style.hasGradient) {
-        val c1 = parseHexColor(style.gradientStart, Color.White)
-        val c2 = parseHexColor(style.gradientEnd, CapSelectionYellow)
-        val rad = Math.toRadians(style.gradientAngle.toDouble())
-        val dx = cos(rad).toFloat() * 140f
-        val dy = sin(rad).toFloat() * 60f
-        Brush.linearGradient(
-            colors = listOf(c1, c2),
-            start = Offset(70f - dx, 30f - dy),
-            end = Offset(70f + dx, 30f + dy)
-        )
-    } else null
+    val textBrush: Brush? = remember(style.hasGradient, style.gradientStart, style.gradientEnd, style.gradientAngle) {
+        if (style.hasGradient) {
+            val c1 = parseHexColor(style.gradientStart, Color.White)
+            val c2 = parseHexColor(style.gradientEnd, CapSelectionYellow)
+            val rad = Math.toRadians(style.gradientAngle.toDouble())
+            val dx = cos(rad).toFloat() * 140f
+            val dy = sin(rad).toFloat() * 60f
+            Brush.linearGradient(
+                colors = listOf(c1, c2),
+                start = Offset(70f - dx, 30f - dy),
+                end = Offset(70f + dx, 30f + dy)
+            )
+        } else null
+    }
 
     val shadow = when {
         style.glow -> Shadow(
-            color = glowCol.copy(alpha = (0.85f * glowStrength).coerceIn(0.2f, 1f)),
+            color = glowCol.copy(alpha = (0.85f * glowStrength).coerceIn(0.18f, 1f)),
             offset = Offset.Zero,
-            blurRadius = 22f * glowStrength * previewScale
+            blurRadius = 22f * glowStrength.coerceAtMost(2.5f) * previewScale
         )
         style.shadow -> Shadow(
             color = Color.Black.copy(alpha = 0.82f),
@@ -580,10 +682,14 @@ private fun StyledCaptionWord(
 
     val hasBoxBg = boxBg != null && boxBg.alpha > 0.01f
     val hasBoxBorder = style.boxBorderWidth > 0.1f
-    val boxBorderCol = parseHexColor(style.boxBorderColor ?: style.outlineColor, Color.White)
-    val boxShape = RoundedCornerShape((6f * previewScale).dp)
+    val boxBorderCol = remember(style.boxBorderColor, style.outlineColor) {
+        parseHexColor(style.boxBorderColor ?: style.outlineColor, Color.White)
+    }
+    val boxShape = remember(previewScale) { RoundedCornerShape((6f * previewScale).dp) }
     val platformStyle = remember { PlatformTextStyle(includeFontPadding = true) }
-    val overhangPadX = (if (style.italic || style.fontFamily.contains("Script", true) || style.fontFamily.contains("Cursive", true) || style.fontFamily.contains("Dancing", true) || style.fontFamily.contains("Pacifico", true) || style.fontFamily.contains("Caveat", true) || style.fontFamily.contains("Great", true) || style.fontFamily.contains("Alex", true) || style.fontFamily.contains("Satisfy", true) || style.fontFamily.contains("Lobster", true)) 5f else 2f) * previewScale
+    val overhangPadX = remember(style.italic, style.fontFamily, previewScale) {
+        (if (style.italic || style.fontFamily.contains("Script", true) || style.fontFamily.contains("Cursive", true) || style.fontFamily.contains("Dancing", true) || style.fontFamily.contains("Pacifico", true) || style.fontFamily.contains("Caveat", true) || style.fontFamily.contains("Great", true) || style.fontFamily.contains("Alex", true) || style.fontFamily.contains("Satisfy", true) || style.fontFamily.contains("Lobster", true)) 5f else 2f) * previewScale
+    }
 
     // Draw background/border behind text WITHOUT clipping so cursive overhangs, outlines & glows are never cut off
     Box(
@@ -633,7 +739,7 @@ private fun StyledCaptionWord(
                         fontWeight = fontWeight,
                         fontStyle = fontStyle,
                         fontSize = fontSizeSp,
-                        lineHeight = fontSizeSp * 1.24f,
+                        lineHeight = lineHeightSp,
                         platformStyle = platformStyle,
                         color = glowCol,
                         shadow = Shadow(
@@ -653,7 +759,7 @@ private fun StyledCaptionWord(
                         fontWeight = fontWeight,
                         fontStyle = fontStyle,
                         fontSize = fontSizeSp,
-                        lineHeight = fontSizeSp * 1.24f,
+                        lineHeight = lineHeightSp,
                         platformStyle = platformStyle,
                         color = glowCol,
                         shadow = Shadow(
@@ -678,7 +784,7 @@ private fun StyledCaptionWord(
                         fontWeight = fontWeight,
                         fontStyle = fontStyle,
                         fontSize = fontSizeSp,
-                        lineHeight = fontSizeSp * 1.24f,
+                        lineHeight = lineHeightSp,
                         platformStyle = platformStyle,
                         color = fillColor,
                         shadow = Shadow(
@@ -701,7 +807,7 @@ private fun StyledCaptionWord(
                         fontWeight = fontWeight,
                         fontStyle = fontStyle,
                         fontSize = fontSizeSp,
-                        lineHeight = fontSizeSp * 1.24f,
+                        lineHeight = lineHeightSp,
                         platformStyle = platformStyle,
                         color = outlineColor,
                         drawStyle = Stroke(
@@ -724,7 +830,7 @@ private fun StyledCaptionWord(
                         fontWeight = fontWeight,
                         fontStyle = fontStyle,
                         fontSize = fontSizeSp,
-                        lineHeight = fontSizeSp * 1.24f,
+                        lineHeight = lineHeightSp,
                         platformStyle = platformStyle,
                         brush = textBrush,
                         textDecoration = decoration
@@ -735,7 +841,7 @@ private fun StyledCaptionWord(
                         fontWeight = fontWeight,
                         fontStyle = fontStyle,
                         fontSize = fontSizeSp,
-                        lineHeight = fontSizeSp * 1.24f,
+                        lineHeight = lineHeightSp,
                         platformStyle = platformStyle,
                         color = fillColor,
                         textDecoration = decoration,

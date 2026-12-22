@@ -30,9 +30,13 @@ import androidx.compose.material.icons.outlined.FormatBold
 import androidx.compose.material.icons.outlined.FormatItalic
 import androidx.compose.material.icons.outlined.FormatUnderlined
 import androidx.compose.material.icons.rounded.AutoFixHigh
+import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Clear
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
@@ -61,6 +65,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.CaptionAnimation
 import com.example.data.model.CustomFont
+import com.example.data.model.HighlightPreset
 import com.example.data.model.Project
 import com.example.data.model.Segment
 import com.example.data.model.Style
@@ -206,6 +211,11 @@ fun StudioHighlightTab(
     playbackMs: Long,
     selectedWordIds: Set<String>,
     fonts: List<CustomFont>,
+    highlightPresetsList: List<HighlightPreset> = emptyList(),
+    onSavePreset: (name: String, style: Style) -> Unit = { _, _ -> },
+    onDeletePreset: (id: String) -> Unit = {},
+    onApplyPresetToSelected: (HighlightPreset) -> Unit = {},
+    onApplyPresetToAllLines: (HighlightPreset) -> Unit = {},
     onSelectSegment: (Segment) -> Unit,
     onSeekTo: (Long) -> Unit,
     onToggleWord: (Word) -> Unit,
@@ -229,7 +239,8 @@ fun StudioHighlightTab(
         project.segments.flatMap { it.words }.filter { it.id in selectedWordIds }
     }
     val sampleWord = selectedWords.firstOrNull()
-    val editStyle = sampleWord?.style ?: project.globalStyle
+    val editStyle = sampleWord?.style ?: activeSegment?.words?.firstOrNull { it.style != null }?.style ?: project.globalStyle
+    var showSavePresetDialog by remember { mutableStateOf(false) }
 
     Column(
         modifier = modifier
@@ -299,6 +310,188 @@ fun StudioHighlightTab(
                     }
                 }
             }
+        }
+
+        // ---- Saved User Highlight Presets (Add once, reuse on any line!) ----
+        HighlightSectionCard(
+            title = "Saved presets (${highlightPresetsList.size})",
+            trailing = {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(CapSelectionYellow)
+                        .clickable { showSavePresetDialog = true }
+                        .padding(horizontal = 9.dp, vertical = 4.dp)
+                        .testTag("add_highlight_preset_button"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Icon(Icons.Rounded.BookmarkAdd, contentDescription = null, tint = CapBackground, modifier = Modifier.size(13.dp))
+                    Text("Save preset", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = CapBackground)
+                }
+            }
+        ) {
+            if (highlightPresetsList.isEmpty()) {
+                Text(
+                    text = "Style a word with color & glow, tap \"Save preset\", then reuse it on any line or all lines in 1 tap.",
+                    fontSize = 10.sp,
+                    color = CapTextTimestamp,
+                    lineHeight = 14.sp
+                )
+            } else {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(highlightPresetsList, key = { it.id }) { preset ->
+                        val pColor = parseHexColor(preset.style.gradientStart ?: preset.style.textColor, Color.White)
+                        val pGlow = if (preset.style.glow) {
+                            parseHexColor(preset.style.glowColor ?: preset.style.textColor, pColor)
+                        } else null
+                        val pBg = preset.style.boxColor?.let { parseHexColor(it, CapBackground) } ?: CapBackground
+                        Column(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(CapBackground)
+                                .border(1.2.dp, (pGlow ?: pColor).copy(alpha = 0.72f), RoundedCornerShape(12.dp))
+                                .clickable { onApplyPresetToSelected(preset) }
+                                .padding(horizontal = 9.dp, vertical = 7.dp)
+                                .testTag("user_preset_card"),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(pBg)
+                                        .then(
+                                            if (pGlow != null) Modifier.border(0.8.dp, pGlow.copy(alpha = 0.8f), RoundedCornerShape(6.dp))
+                                            else Modifier
+                                        )
+                                        .padding(horizontal = 7.dp, vertical = 2.dp)
+                                ) {
+                                    Text(
+                                        text = "Aa",
+                                        fontFamily = FontManager.getComposeFontFamily(preset.style.fontFamily),
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = pColor
+                                    )
+                                }
+                                Icon(
+                                    Icons.Rounded.Close,
+                                    contentDescription = "Delete preset",
+                                    tint = CapTextTimestamp,
+                                    modifier = Modifier
+                                        .size(14.dp)
+                                        .clickable { onDeletePreset(preset.id) }
+                                )
+                            }
+                            Text(
+                                text = preset.name,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = CapTextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "Apply All",
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = CapAccentCyan,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(CapActiveSegment)
+                                    .clickable { onApplyPresetToAllLines(preset) }
+                                    .padding(horizontal = 7.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (showSavePresetDialog) {
+            var presetName by remember { mutableStateOf("") }
+            val previewColor = parseHexColor(editStyle.gradientStart ?: editStyle.textColor, Color.White)
+            val previewGlow = if (editStyle.glow) {
+                parseHexColor(editStyle.glowColor ?: editStyle.textColor, previewColor)
+            } else null
+            AlertDialog(
+                onDismissRequest = { showSavePresetDialog = false },
+                containerColor = CapSurfaceElevated,
+                title = { Text("Save highlight preset", color = CapTextPrimary, fontWeight = FontWeight.Bold, fontSize = 17.sp) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            text = if (selectedWords.isNotEmpty()) {
+                                "Saves the current selected word's color, glow (${if (editStyle.glow) "${(editStyle.glowIntensity * 100).roundToInt()}%" else "Off"}), font & border."
+                            } else {
+                                "Saves this line's highlight style so you can apply it to any other line."
+                            },
+                            color = CapTextSecondary,
+                            fontSize = 11.sp
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(CapBackground)
+                                .border(1.dp, (previewGlow ?: previewColor).copy(alpha = 0.65f), RoundedCornerShape(10.dp))
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "Preview Aa",
+                                fontFamily = FontManager.getComposeFontFamily(editStyle.fontFamily),
+                                fontWeight = if (editStyle.bold) FontWeight.Bold else FontWeight.Normal,
+                                fontSize = 15.sp,
+                                color = previewColor
+                            )
+                            Text(
+                                text = "${editStyle.fontFamily} • Glow ${if (editStyle.glow) "${(editStyle.glowIntensity * 100).roundToInt()}%" else "Off"}",
+                                fontSize = 10.sp,
+                                fontFamily = JetBrainsMonoFontFamily,
+                                color = CapTextTimestamp
+                            )
+                        }
+                        OutlinedTextField(
+                            value = presetName,
+                            onValueChange = { presetName = it },
+                            label = { Text("Preset name", fontSize = 12.sp) },
+                            placeholder = { Text("e.g. Emerald Neon, Anime Gold", color = CapTextTimestamp, fontSize = 12.sp) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().testTag("preset_name_input"),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = CapSelectionYellow,
+                                unfocusedBorderColor = CapDivider,
+                                focusedTextColor = CapTextPrimary,
+                                unfocusedTextColor = CapTextPrimary
+                            )
+                        )
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            onSavePreset(presetName.ifBlank { "Preset ${highlightPresetsList.size + 1}" }, editStyle)
+                            showSavePresetDialog = false
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = CapSelectionYellow, contentColor = CapBackground),
+                        modifier = Modifier.testTag("confirm_save_preset_button")
+                    ) {
+                        Text("Save", fontWeight = FontWeight.Bold)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showSavePresetDialog = false }) {
+                        Text("Cancel", color = CapTextSecondary)
+                    }
+                }
+            )
         }
 
         // ---- Multi-Word Highlight Picker Card ----
@@ -604,7 +797,7 @@ fun StudioHighlightTab(
             }
         }
 
-        // ---- 4. Color, Gradient & Glow ----
+        // ---- 4. Color, Gradient & Glow (with smooth 0%–250% slider) ----
         HighlightSectionCard(
             title = "Color & glow",
             trailing = {
@@ -621,20 +814,50 @@ fun StudioHighlightTab(
                 }
             }
         ) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                HighlightPresetPill("None", !editStyle.glow, Modifier.weight(1f)) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                HighlightPresetPill("Off", !editStyle.glow, Modifier.weight(1f)) {
                     onApplyStyleToSelected { it.copy(glow = false) }
                 }
                 HighlightPresetPill("Soft", editStyle.glow && editStyle.glowIntensity < 0.65f, Modifier.weight(1f)) {
                     onApplyStyleToSelected { it.copy(glow = true, glowIntensity = 0.45f) }
                 }
-                HighlightPresetPill("Neon", editStyle.glow && editStyle.glowIntensity in 0.65f..1.05f, Modifier.weight(1f)) {
-                    onApplyStyleToSelected { it.copy(glow = true, glowIntensity = 0.85f) }
+                HighlightPresetPill("Neon", editStyle.glow && editStyle.glowIntensity in 0.65f..1.15f, Modifier.weight(1f)) {
+                    onApplyStyleToSelected { it.copy(glow = true, glowIntensity = 0.90f) }
                 }
-                HighlightPresetPill("Max", editStyle.glow && editStyle.glowIntensity > 1.05f, Modifier.weight(1f)) {
-                    onApplyStyleToSelected { it.copy(glow = true, glowIntensity = 1.35f) }
+                HighlightPresetPill("Max", editStyle.glow && editStyle.glowIntensity in 1.16f..1.8f, Modifier.weight(1f)) {
+                    onApplyStyleToSelected { it.copy(glow = true, glowIntensity = 1.45f) }
+                }
+                HighlightPresetPill("Ultra", editStyle.glow && editStyle.glowIntensity > 1.8f, Modifier.weight(1f)) {
+                    onApplyStyleToSelected { it.copy(glow = true, glowIntensity = 2.2f) }
                 }
             }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Glow intensity", fontSize = 11.sp, color = CapTextSecondary)
+                Text(
+                    text = if (editStyle.glow) "${(editStyle.glowIntensity.coerceIn(0.05f, 2.5f) * 100).roundToInt()}%" else "0%",
+                    fontFamily = JetBrainsMonoFontFamily,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (editStyle.glow) CapSelectionYellow else CapTextTimestamp
+                )
+            }
+            Slider(
+                value = if (editStyle.glow) editStyle.glowIntensity.coerceIn(0.05f, 2.5f) else 0f,
+                onValueChange = { gi ->
+                    if (gi <= 0.03f) {
+                        onApplyStyleToSelected { it.copy(glow = false) }
+                    } else {
+                        onApplyStyleToSelected { it.copy(glow = true, glowIntensity = gi.coerceIn(0.05f, 2.5f)) }
+                    }
+                },
+                valueRange = 0f..2.5f,
+                colors = SliderDefaults.colors(thumbColor = CapSelectionYellow, activeTrackColor = CapSelectionYellow),
+                modifier = Modifier.testTag("highlight_glow_slider")
+            )
         }
 
         // ---- 5. Size, Format, Outline, Border, Box (each with None) ----

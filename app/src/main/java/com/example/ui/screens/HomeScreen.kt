@@ -36,6 +36,7 @@ import androidx.compose.material.icons.outlined.Subtitles
 import androidx.compose.material.icons.outlined.VideoCall
 import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.MovieCreation
@@ -95,6 +96,8 @@ import com.example.ui.theme.CapTextPrimary
 import com.example.ui.theme.CapTextSecondary
 import com.example.ui.theme.CapTextTimestamp
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.components.BackupRestoreDialog
+import com.example.ui.viewmodel.BackupUiState
 import com.example.ui.viewmodel.PendingImport
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -103,6 +106,14 @@ import kotlinx.coroutines.withContext
 fun HomeScreen(
     projects: List<Project>,
     pendingImport: PendingImport?,
+    colorCount: Int = 0,
+    customFontCount: Int = 0,
+    presetCount: Int = 0,
+    backupState: BackupUiState = BackupUiState(),
+    onExportBackup: () -> Unit = {},
+    onImportBackup: () -> Unit = {},
+    onShareBackup: () -> Unit = {},
+    onClearBackupStatus: () -> Unit = {},
     onImportAiEdit: () -> Unit,
     onImportManualEdit: () -> Unit,
     onRecordVideo: () -> Unit,
@@ -115,6 +126,7 @@ fun HomeScreen(
     onDismissPendingImport: () -> Unit
 ) {
     var projectPendingDelete by remember { mutableStateOf<Project?>(null) }
+    var showBackupDialog by remember { mutableStateOf(false) }
 
     Box(
         modifier = Modifier
@@ -179,19 +191,48 @@ fun HomeScreen(
                     }
                 }
 
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(CapSurfaceElevated)
-                        .border(1.dp, CapDivider, RoundedCornerShape(50))
-                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text(
-                        text = "${projects.size} ${if (projects.size == 1) "project" else "projects"}",
-                        fontFamily = JetBrainsMonoFontFamily,
-                        fontSize = 11.sp,
-                        color = CapTextSecondary
-                    )
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(CapActiveSegment)
+                            .border(1.dp, CapAccentCyan.copy(alpha = 0.65f), RoundedCornerShape(50))
+                            .clickable { showBackupDialog = true }
+                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                            .testTag("home_backup_button"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Backup,
+                            contentDescription = "Backup colors, fonts & presets",
+                            tint = CapAccentCyan,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = "Backup",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = CapAccentCyan
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(CapSurfaceElevated)
+                            .border(1.dp, CapDivider, RoundedCornerShape(50))
+                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                    ) {
+                        Text(
+                            text = "${projects.size} ${if (projects.size == 1) "project" else "projects"}",
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontSize = 11.sp,
+                            color = CapTextSecondary
+                        )
+                    }
                 }
             }
 
@@ -434,6 +475,22 @@ fun HomeScreen(
                 TextButton(onClick = { projectPendingDelete = null }) {
                     Text("Cancel", color = CapTextSecondary)
                 }
+            }
+        )
+    }
+
+    if (showBackupDialog) {
+        BackupRestoreDialog(
+            colorCount = colorCount,
+            customFontCount = customFontCount,
+            presetCount = presetCount,
+            backupState = backupState,
+            onExportBackup = onExportBackup,
+            onImportBackup = onImportBackup,
+            onShareBackup = onShareBackup,
+            onDismiss = {
+                onClearBackupStatus()
+                showBackupDialog = false
             }
         )
     }

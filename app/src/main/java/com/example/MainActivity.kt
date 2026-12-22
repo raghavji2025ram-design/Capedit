@@ -58,6 +58,8 @@ class MainActivity : ComponentActivity() {
                 val canRedo by viewModel.canRedo.collectAsStateWithLifecycle()
                 val fonts by viewModel.fonts.collectAsStateWithLifecycle()
                 val swatches by viewModel.swatches.collectAsStateWithLifecycle()
+                val highlightPresets by viewModel.highlightPresets.collectAsStateWithLifecycle()
+                val backupState by viewModel.backupState.collectAsStateWithLifecycle()
                 val transcriptionState by viewModel.transcriptionState.collectAsStateWithLifecycle()
                 val exportState by viewModel.exportState.collectAsStateWithLifecycle()
                 val eyedropperFrame by viewModel.eyedropperFrame.collectAsStateWithLifecycle()
@@ -149,11 +151,34 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                // Backup .json restore picker (colors, fonts & presets)
+                val backupImportLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.OpenDocument()
+                ) { uri ->
+                    if (uri != null) {
+                        viewModel.importBackup(uri)
+                    }
+                }
+
                 when (screen) {
                     AppScreen.Home -> {
+                        val homeColorCount = remember(projects, swatches, highlightPresets) {
+                            com.example.data.model.collectUsedColors(projects, swatches, highlightPresets).size
+                        }
+                        val homeCustomFontCount = remember(fonts) { fonts.count { !it.isBundled } }
                         HomeScreen(
                             projects = projects,
                             pendingImport = pendingImport,
+                            colorCount = homeColorCount,
+                            customFontCount = homeCustomFontCount,
+                            presetCount = highlightPresets.size,
+                            backupState = backupState,
+                            onExportBackup = viewModel::exportBackup,
+                            onImportBackup = {
+                                backupImportLauncher.launch(arrayOf("application/json", "*/*"))
+                            },
+                            onShareBackup = viewModel::shareLastBackup,
+                            onClearBackupStatus = viewModel::clearBackupStatus,
                             onImportAiEdit = {
                                 viewModel.setImportLaunchMode(ImportLaunchMode.AI_EDIT)
                                 videoPickerLauncher.launch(
@@ -210,6 +235,8 @@ class MainActivity : ComponentActivity() {
                                 canRedo = canRedo,
                                 fonts = fonts,
                                 swatches = swatches,
+                                highlightPresets = highlightPresets,
+                                backupState = backupState,
                                 exportState = exportState,
                                 eyedropperFrame = eyedropperFrame,
                                 onClose = viewModel::closeEditor,
@@ -229,6 +256,10 @@ class MainActivity : ComponentActivity() {
                                     viewModel.updateWordDisplayTextOverride(selectedWordIds, text)
                                 },
                                 onClearHighlightForSelected = viewModel::clearHighlightForSelectedWords,
+                                onSaveHighlightPreset = viewModel::saveHighlightPreset,
+                                onDeleteHighlightPreset = viewModel::deleteHighlightPreset,
+                                onApplyPresetToSelected = viewModel::applyPresetToSelectedWords,
+                                onApplyPresetToAllLines = viewModel::applyPresetToAllSegments,
                                 onSelectSegment = viewModel::selectSegment,
                                 onTrimSegmentStart = viewModel::beginSegmentTrim,
                                 onUpdateSegmentTiming = viewModel::updateSegmentTimingLive,
@@ -242,6 +273,9 @@ class MainActivity : ComponentActivity() {
                                 onSelectPositionPreset = viewModel::updatePositionPreset,
                                 onBeginBoxDrag = viewModel::beginBoxDrag,
                                 onUpdateBoxOffset = viewModel::updateBoxOffset,
+                                onUpdateSegmentBoxSize = viewModel::updateSegmentBoxSize,
+                                onResetSegmentBoxSize = viewModel::resetSegmentBoxSize,
+                                onApplyBoxPositionToAll = viewModel::applyBoxPositionToAll,
                                 onResetBoxPosition = viewModel::resetBoxPosition,
                                 onBeginRotationDrag = viewModel::beginRotationDrag,
                                 onUpdateGlobalRotation = viewModel::updateGlobalRotation,
@@ -281,6 +315,12 @@ class MainActivity : ComponentActivity() {
                                     fontPickerLauncher.launch(arrayOf("*/*"))
                                 },
                                 onDeleteFont = viewModel::deleteCustomFont,
+                                onExportBackup = viewModel::exportBackup,
+                                onImportBackup = {
+                                    backupImportLauncher.launch(arrayOf("application/json", "*/*"))
+                                },
+                                onShareBackup = viewModel::shareLastBackup,
+                                onClearBackupStatus = viewModel::clearBackupStatus,
                                 onPrepareEyedropper = viewModel::prepareEyedropperFrame,
                                 onClearEyedropper = viewModel::clearEyedropperFrame,
                                 onStartExport = viewModel::startExport,

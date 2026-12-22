@@ -21,6 +21,7 @@ import com.example.data.model.EasingCurve
 import com.example.data.model.EditorMode
 import com.example.data.model.EditorSnapshot
 import com.example.data.model.ExportFormat
+import com.example.data.model.HighlightPreset
 import com.example.data.model.Project
 import com.example.data.model.Segment
 import com.example.data.model.Style
@@ -89,6 +90,13 @@ data class ExportUiState(
     val error: String? = null
 )
 
+data class BackupUiState(
+    val isWorking: Boolean = false,
+    val lastExportedUri: Uri? = null,
+    val statusMessage: String? = null,
+    val isError: Boolean = false
+)
+
 class CapEditViewModel(application: Application) : AndroidViewModel(application) {
     private val context = application.applicationContext
     private val dao = CapEditDatabase.getInstance(context).capEditDao()
@@ -103,6 +111,11 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
 
     val fonts: StateFlow<List<CustomFont>> = repository.fonts
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), FontManager.bundledFonts)
+
+    val highlightPresets: StateFlow<List<HighlightPreset>> = repository.highlightPresets
+
+    private val _backupState = MutableStateFlow(BackupUiState())
+    val backupState: StateFlow<BackupUiState> = _backupState.asStateFlow()
 
     private val _screen = MutableStateFlow<AppScreen>(AppScreen.Home)
     val screen: StateFlow<AppScreen> = _screen.asStateFlow()
@@ -168,6 +181,7 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
             repository.seedDefaultSwatchesIfEmpty(currentSwatches)
             val currentFonts = repository.fonts.first()
             FontManager.preloadCustomFonts(currentFonts)
+            repository.loadHighlightPresets()
         }
     }
 
@@ -774,7 +788,11 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
                         animationDurationMs = seg.animationDurationMs,
                         animationDirection = seg.animationDirection,
                         animationSpeed = seg.animationSpeed,
-                        easingCurve = seg.easingCurve
+                        easingCurve = seg.easingCurve,
+                        boxOffsetX = seg.boxOffsetX,
+                        boxOffsetY = seg.boxOffsetY,
+                        boxWidthFraction = seg.boxWidthFraction,
+                        boxHeightScale = seg.boxHeightScale
                     )
                 )
             }
@@ -990,7 +1008,11 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
             animationDirection = target.animationDirection,
             animationSpeed = target.animationSpeed,
             easingCurve = target.easingCurve,
-            keyframes = secondKeyframes
+            keyframes = secondKeyframes,
+            boxOffsetX = target.boxOffsetX,
+            boxOffsetY = target.boxOffsetY,
+            boxWidthFraction = target.boxWidthFraction,
+            boxHeightScale = target.boxHeightScale
         )
 
         pushSnapshotAndApply { project ->
@@ -1046,13 +1068,31 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun updatePositionPreset(preset: CaptionPosition) {
+        val current = _currentProject.value ?: return
+        val activeSeg = findActiveSegmentForBox(current)
         pushSnapshotAndApply { project ->
-            project.copy(
-                positionPreset = preset,
-                boxOffsetX = 0f,
-                boxOffsetY = preset.offsetY
-            )
+            if (activeSeg != null) {
+                project.copy(
+                    segments = project.segments.map { seg ->
+                        if (seg.id == activeSeg.id) {
+                            seg.copy(boxOffsetX = 0f, boxOffsetY = preset.offsetY)
+                        } else seg
+                    }
+                )
+            } else {
+                project.copy(
+                    positionPreset = preset,
+                    boxOffsetX = 0f,
+                    boxOffsetY = preset.offsetY
+                )
+            }
         }
+    }
+
+    private fun findActiveSegmentForBox(project: Project): Segment? {
+        val playMs = _playbackMs.value
+        return project.segments.firstOrNull { playMs in it.start..it.end }
+            ?: project.segments.firstOrNull { seg -> seg.words.any { it.id in _selectedWordIds.value } }
     }
 
     fun beginBoxDrag() {
@@ -1105,25 +1145,109 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
 
     fun updateBoxOffset(offsetX: Float, offsetY: Float) {
         val current = _currentProject.value ?: return
+        val targetSeg = findActiveSegmentForBox(current)
+        val cx = offsetX.coerceIn(-0.44f, 0.44f)
+        val cy = offsetY.coerceIn(-0.46f, 0.46f)
+        val updated = if (targetSeg != null) {
+            current.copy(
+                segments = current.segments.map { seg ->
+                    if (seg.id == targetSeg.id) seg.copy(boxOffsetX = cx, boxOffsetY = cy) else seg
+                },
+                updatedAt = System.currentTimeMillis()
+            )
+        } else {
+            current.copy(
+                boxOffsetX = cx,
+                boxOffsetY = cy,
+                positionPreset = CaptionPosition.CUSTOM,
+                updatedAt = System.currentTimeMillis()
+            )
+        }
+        _currentProject.value = updated
+        scheduleAutosave(updated)
+    }
+
+    fun updateSegmentBoxSize(segmentId: String, widthFraction: Float?, heightScale: Float?) {
+        val current = _currentProject.value ?: return
+        val clampedW = widthFraction?.coerceIn(0.28f, 1.0f)
+        val clampedH = heightScale?.coerceIn(0.6f, 2.4f)
         val updated = current.copy(
-            boxOffsetX = offsetX.coerceIn(-0.44f, 0.44f),
-            boxOffsetY = offsetY.coerceIn(-0.46f, 0.46f),
-            positionPreset = CaptionPosition.CUSTOM,
+            segments = current.segments.map { seg ->
+                if (seg.id == segmentId) {
+                    seg.copy(
+                        boxWidthFraction = clampedW ?: seg.boxWidthFraction,
+                        boxHeightScale = clampedH ?: seg.boxHeightScale
+                    )
+                } else seg
+            },
             updatedAt = System.currentTimeMillis()
         )
         _currentProject.value = updated
         scheduleAutosave(updated)
     }
 
-    fun resetBoxPosition() {
+    fun resetSegmentBoxSize(segmentId: String) {
         pushSnapshotAndApply { project ->
             project.copy(
-                boxOffsetX = 0f,
-                boxOffsetY = CaptionPosition.BOTTOM.offsetY,
-                positionPreset = CaptionPosition.BOTTOM
+                segments = project.segments.map { seg ->
+                    if (seg.id == segmentId) {
+                        seg.copy(boxWidthFraction = null, boxHeightScale = null)
+                    } else seg
+                }
             )
         }
-        _toastMessage.value = "Caption centered"
+        _toastMessage.value = "Text box size reset"
+    }
+
+    fun applyBoxPositionToAll(segmentId: String) {
+        val current = _currentProject.value ?: return
+        val src = current.segments.firstOrNull { it.id == segmentId } ?: return
+        val targetX = src.boxOffsetX ?: current.boxOffsetX
+        val targetY = src.boxOffsetY ?: current.boxOffsetY
+        val targetW = src.boxWidthFraction
+        val targetH = src.boxHeightScale
+        pushSnapshotAndApply { project ->
+            project.copy(
+                boxOffsetX = targetX,
+                boxOffsetY = targetY,
+                positionPreset = CaptionPosition.CUSTOM,
+                segments = project.segments.map { seg ->
+                    seg.copy(
+                        boxOffsetX = targetX,
+                        boxOffsetY = targetY,
+                        boxWidthFraction = targetW,
+                        boxHeightScale = targetH
+                    )
+                }
+            )
+        }
+        _toastMessage.value = "Position & size applied to all lines"
+    }
+
+    fun resetBoxPosition() {
+        val current = _currentProject.value ?: return
+        val targetSeg = findActiveSegmentForBox(current)
+        pushSnapshotAndApply { project ->
+            if (targetSeg != null) {
+                project.copy(
+                    segments = project.segments.map { seg ->
+                        if (seg.id == targetSeg.id) {
+                            seg.copy(
+                                boxOffsetX = 0f,
+                                boxOffsetY = CaptionPosition.BOTTOM.offsetY
+                            )
+                        } else seg
+                    }
+                )
+            } else {
+                project.copy(
+                    boxOffsetX = 0f,
+                    boxOffsetY = CaptionPosition.BOTTOM.offsetY,
+                    positionPreset = CaptionPosition.BOTTOM
+                )
+            }
+        }
+        _toastMessage.value = if (targetSeg != null) "This line centered" else "Caption centered"
     }
 
     fun autoHighlightCurrentProject() {
@@ -1353,6 +1477,150 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
             repository.deleteCustomFont(font)
             _toastMessage.value = "Removed font: ${font.familyName}"
         }
+    }
+
+    // ---- Highlight Presets ----
+
+    fun saveHighlightPreset(name: String, style: Style) {
+        viewModelScope.launch {
+            val saved = repository.saveHighlightPreset(name, style)
+            _toastMessage.value = "Saved preset: ${saved.name}"
+        }
+    }
+
+    fun deleteHighlightPreset(id: String) {
+        viewModelScope.launch {
+            repository.deleteHighlightPreset(id)
+            _toastMessage.value = "Preset deleted"
+        }
+    }
+
+    private fun applyPresetStyle(base: Style, presetStyle: Style): Style = presetStyle.copy(
+        rotationDeg = 0f,
+        rotationLocked = false,
+        animation = presetStyle.animation ?: base.animation,
+        animationDurationMs = if (presetStyle.animation != null) presetStyle.animationDurationMs else base.animationDurationMs,
+        animationDirection = if (presetStyle.animation != null) presetStyle.animationDirection else base.animationDirection,
+        animationSpeed = if (presetStyle.animation != null) presetStyle.animationSpeed else base.animationSpeed,
+        easingCurve = if (presetStyle.animation != null) presetStyle.easingCurve else base.easingCurve
+    )
+
+    fun applyPresetToSelectedWords(preset: HighlightPreset) {
+        val current = _currentProject.value ?: return
+        val ids = _selectedWordIds.value
+        if (ids.isEmpty()) {
+            val activeSeg = findActiveSegmentForBox(current) ?: current.segments.firstOrNull() ?: return
+            applyPresetToSegment(activeSeg.id, preset)
+            return
+        }
+        pushSnapshotAndApply { project ->
+            project.copy(
+                segments = project.segments.map { seg ->
+                    seg.copy(
+                        words = seg.words.map { w ->
+                            if (w.id in ids) mergeStyleIntoWord(w, project.globalStyle) { applyPresetStyle(it, preset.style) } else w
+                        }
+                    )
+                }
+            )
+        }
+        _toastMessage.value = "Applied \"${preset.name}\""
+    }
+
+    fun applyPresetToSegment(segmentId: String, preset: HighlightPreset) {
+        pushSnapshotAndApply { project ->
+            project.copy(
+                segments = project.segments.map { seg ->
+                    if (seg.id != segmentId) return@map seg
+                    seg.copy(
+                        words = seg.words.map { w ->
+                            mergeStyleIntoWord(w, project.globalStyle) { applyPresetStyle(it, preset.style) }
+                        }
+                    )
+                }
+            )
+        }
+        _toastMessage.value = "Applied \"${preset.name}\" to line"
+    }
+
+    fun applyPresetToAllSegments(preset: HighlightPreset) {
+        pushSnapshotAndApply { project ->
+            project.copy(
+                segments = project.segments.map { seg ->
+                    seg.copy(
+                        words = seg.words.map { w ->
+                            mergeStyleIntoWord(w, project.globalStyle) { applyPresetStyle(it, preset.style) }
+                        }
+                    )
+                }
+            )
+        }
+        _toastMessage.value = "Applied \"${preset.name}\" to all lines"
+    }
+
+    // ---- Backup & Restore (Colors, Fonts, Presets) ----
+
+    fun exportBackup() {
+        viewModelScope.launch {
+            _backupState.value = BackupUiState(isWorking = true, statusMessage = "Creating backup…")
+            val allProjects = repository.projects.first()
+            val allSwatches = repository.swatches.first()
+            val allFonts = repository.fonts.first()
+            val allPresets = repository.highlightPresets.value
+            val result = repository.exportBackup(allProjects, allSwatches, allFonts, allPresets)
+            result.onSuccess { info ->
+                val msg = "Saved ${info.colorCount} colors, ${info.customFontEmbeddedCount} custom fonts & ${info.presetCount} presets to ${info.savedLocation}"
+                _backupState.value = BackupUiState(
+                    isWorking = false,
+                    lastExportedUri = info.uri,
+                    statusMessage = msg,
+                    isError = false
+                )
+                _toastMessage.value = "Backup saved!"
+            }.onFailure { err ->
+                val msg = err.localizedMessage ?: "Backup failed."
+                _backupState.value = BackupUiState(
+                    isWorking = false,
+                    statusMessage = msg,
+                    isError = true
+                )
+                _toastMessage.value = msg
+            }
+        }
+    }
+
+    fun importBackup(uri: Uri) {
+        viewModelScope.launch {
+            _backupState.value = BackupUiState(isWorking = true, statusMessage = "Restoring backup…")
+            val result = repository.importBackup(uri)
+            result.onSuccess { summary ->
+                val msg = "Restored +${summary.colorsAdded} colors, +${summary.fontsAdded} fonts, +${summary.presetsAdded} presets"
+                _backupState.value = BackupUiState(
+                    isWorking = false,
+                    statusMessage = msg,
+                    isError = false
+                )
+                _toastMessage.value = msg
+            }.onFailure { err ->
+                val msg = err.localizedMessage ?: "Restore failed."
+                _backupState.value = BackupUiState(
+                    isWorking = false,
+                    statusMessage = msg,
+                    isError = true
+                )
+                _toastMessage.value = msg
+            }
+        }
+    }
+
+    fun shareLastBackup() {
+        val uri = _backupState.value.lastExportedUri ?: return
+        runCatching { repository.openBackupShareSheet(uri) }
+            .onFailure { _toastMessage.value = "Could not open share sheet." }
+    }
+
+    fun clearBackupStatus() {
+        _backupState.update { it.copy(statusMessage = null, isError = false) }
     }
 
     // ---- Eyedropper ----

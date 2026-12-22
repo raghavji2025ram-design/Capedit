@@ -36,6 +36,7 @@ import androidx.compose.material.icons.outlined.Animation
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Subtitles
 import androidx.compose.material.icons.rounded.AutoFixHigh
+import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloseFullscreen
@@ -90,13 +91,18 @@ import com.example.data.model.CustomSwatch
 import com.example.data.model.EasingCurve
 import com.example.data.model.EditorMode
 import com.example.data.model.ExportFormat
+import com.example.data.model.HighlightPreset
 import com.example.data.model.Project
 import com.example.data.model.Segment
 import com.example.data.model.Style
 import com.example.data.model.TranscriptionOptions
 import com.example.data.model.Word
+import com.example.data.model.collectUsedColors
+import com.example.data.model.effectiveBoxOffsetX
+import com.example.data.model.effectiveBoxOffsetY
 import com.example.data.model.formatTimestampDetailed
 import com.example.media.ExportResult
+import com.example.ui.components.BackupRestoreDialog
 import com.example.ui.components.CaptionOverlay
 import com.example.ui.components.CaptionTimeline
 import com.example.ui.components.ColorPickerSheet
@@ -121,6 +127,7 @@ import com.example.ui.theme.CapTextDisabled
 import com.example.ui.theme.CapTextPrimary
 import com.example.ui.theme.CapTextSecondary
 import com.example.ui.theme.CapTextTimestamp
+import com.example.ui.viewmodel.BackupUiState
 import com.example.ui.viewmodel.ExportUiState
 
 private data class ActiveColorPickerState(
@@ -146,6 +153,8 @@ fun EditorScreen(
     canRedo: Boolean,
     fonts: List<CustomFont>,
     swatches: List<CustomSwatch>,
+    highlightPresets: List<HighlightPreset> = emptyList(),
+    backupState: BackupUiState = BackupUiState(),
     exportState: ExportUiState,
     eyedropperFrame: android.graphics.Bitmap?,
     onClose: () -> Unit,
@@ -163,6 +172,10 @@ fun EditorScreen(
     onClearSelection: () -> Unit = {},
     onUpdateDisplayTextOverride: (String?) -> Unit = {},
     onClearHighlightForSelected: () -> Unit = {},
+    onSaveHighlightPreset: (String, Style) -> Unit = { _, _ -> },
+    onDeleteHighlightPreset: (String) -> Unit = {},
+    onApplyPresetToSelected: (HighlightPreset) -> Unit = {},
+    onApplyPresetToAllLines: (HighlightPreset) -> Unit = {},
     onSelectSegment: (Segment) -> Unit,
     onTrimSegmentStart: (String) -> Unit,
     onUpdateSegmentTiming: (String, Long, Long) -> Unit,
@@ -176,6 +189,9 @@ fun EditorScreen(
     onSelectPositionPreset: (CaptionPosition) -> Unit,
     onBeginBoxDrag: () -> Unit,
     onUpdateBoxOffset: (Float, Float) -> Unit,
+    onUpdateSegmentBoxSize: (String, Float?, Float?) -> Unit = { _, _, _ -> },
+    onResetSegmentBoxSize: (String) -> Unit = {},
+    onApplyBoxPositionToAll: (String) -> Unit = {},
     onResetBoxPosition: () -> Unit,
     onBeginRotationDrag: () -> Unit,
     onUpdateGlobalRotation: (Float) -> Unit,
@@ -197,6 +213,10 @@ fun EditorScreen(
     onDeleteSwatch: (String) -> Unit,
     onUploadFont: () -> Unit,
     onDeleteFont: (CustomFont) -> Unit,
+    onExportBackup: () -> Unit = {},
+    onImportBackup: () -> Unit = {},
+    onShareBackup: () -> Unit = {},
+    onClearBackupStatus: () -> Unit = {},
     onPrepareEyedropper: () -> Unit,
     onClearEyedropper: () -> Unit,
     onStartExport: (ExportFormat) -> Unit,
@@ -216,6 +236,7 @@ fun EditorScreen(
     var isTimelineCollapsed by remember { mutableStateOf(false) }
     var applyStyleToSelectedOnly by remember { mutableStateOf(false) }
     var showExportSheet by remember { mutableStateOf(false) }
+    var showBackupDialog by remember { mutableStateOf(false) }
     var activeColorPicker by remember { mutableStateOf<ActiveColorPickerState?>(null) }
     var eyedropperCallback by remember { mutableStateOf<((Color) -> Unit)?>(null) }
     var editingSegmentDialog by remember { mutableStateOf<Segment?>(null) }
@@ -330,6 +351,17 @@ fun EditorScreen(
                     )
                 }
                 IconButton(
+                    onClick = { showBackupDialog = true },
+                    modifier = Modifier.testTag("editor_backup_button")
+                ) {
+                    Icon(
+                        Icons.Rounded.Backup,
+                        contentDescription = "Backup colors, fonts & presets",
+                        tint = CapAccentCyan,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                IconButton(
                     onClick = onRedo,
                     enabled = canRedo,
                     modifier = Modifier.testTag("redo_button")
@@ -414,13 +446,16 @@ fun EditorScreen(
                         .fillMaxSize()
                         .clip(RoundedCornerShape(8.dp))
                 )
+                val showEditorGuides = !isFullscreen && activeTab != null
                 CaptionOverlay(
                     project = project,
                     playbackMs = playbackMs,
-                    showBoundingBox = !isFullscreen,
+                    showBoundingBox = showEditorGuides,
                     selectedWordIds = selectedWordIds,
                     onDragStart = onBeginBoxDrag,
                     onDragOffset = onUpdateBoxOffset,
+                    onResizeStart = onBeginBoxDrag,
+                    onResizeBox = onUpdateSegmentBoxSize,
                     onRotateStart = onBeginRotationDrag,
                     onRotateChange = onUpdateGlobalRotation,
                     onToggleRotationLock = onToggleRotationLock,
@@ -481,16 +516,18 @@ fun EditorScreen(
                 }
             }
 
-            // Quick Center-Text badge only when a caption is visible under the playhead
-            val hasActiveCue = project.segments.any { playbackMs in it.start..it.end }
-            if (!isFullscreen && hasActiveCue) {
-                val isDefaultPos = kotlin.math.abs(project.boxOffsetX) < 0.01f &&
-                    kotlin.math.abs(project.boxOffsetY - CaptionPosition.BOTTOM.offsetY) < 0.01f
+            // Quick Center-Text badge only when studio options are open AND a caption is under the playhead
+            val activeCue = project.segments.firstOrNull { playbackMs in it.start..it.end }
+            if (!isFullscreen && activeTab != null && activeCue != null) {
+                val segOffX = effectiveBoxOffsetX(activeCue, project)
+                val segOffY = effectiveBoxOffsetY(activeCue, project)
+                val isDefaultPos = kotlin.math.abs(segOffX) < 0.01f &&
+                    kotlin.math.abs(segOffY - CaptionPosition.BOTTOM.offsetY) < 0.01f
                 Text(
                     text = if (isDefaultPos) {
-                        "Drag anywhere to move"
+                        "Drag this line to move"
                     } else {
-                        "Center text"
+                        "Center this line"
                     },
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Medium,
@@ -735,6 +772,11 @@ fun EditorScreen(
                         playbackMs = playbackMs,
                         selectedWordIds = selectedWordIds,
                         fonts = fonts,
+                        highlightPresetsList = highlightPresets,
+                        onSavePreset = onSaveHighlightPreset,
+                        onDeletePreset = onDeleteHighlightPreset,
+                        onApplyPresetToSelected = onApplyPresetToSelected,
+                        onApplyPresetToAllLines = onApplyPresetToAllLines,
                         onSelectSegment = onSelectSegment,
                         onSeekTo = onSeekTo,
                         onToggleWord = onToggleWordSelection,
@@ -784,6 +826,7 @@ fun EditorScreen(
                         fonts = fonts,
                         applyToSelectedOnly = applyStyleToSelectedOnly && selectedWordIds.isNotEmpty(),
                         selectedWordCount = selectedWordIds.size,
+                        activeSegment = selectedSegment,
                         onToggleScope = { applyStyleToSelectedOnly = it },
                         onUpdateStyle = { transform ->
                             if (applyStyleToSelectedOnly && selectedWordIds.isNotEmpty()) {
@@ -794,6 +837,10 @@ fun EditorScreen(
                         },
                         onImportFont = onUploadFont,
                         onDeleteFont = onDeleteFont,
+                        onBeginBoxResize = onBeginBoxDrag,
+                        onUpdateBoxSize = onUpdateSegmentBoxSize,
+                        onResetBoxSize = onResetSegmentBoxSize,
+                        onApplyBoxToAll = onApplyBoxPositionToAll,
                         onOpenColorPicker = { target, st ->
                             val isSel = applyStyleToSelectedOnly && selectedWordIds.isNotEmpty()
                             activeColorPicker = ActiveColorPickerState(
@@ -959,6 +1006,26 @@ fun EditorScreen(
             onDismiss = {
                 onResetExportState()
                 showExportSheet = false
+            }
+        )
+    }
+
+    if (showBackupDialog) {
+        val usedColorsCount = remember(project, swatches, highlightPresets) {
+            collectUsedColors(listOf(project), swatches, highlightPresets).size
+        }
+        val customFontsCount = remember(fonts) { fonts.count { !it.isBundled } }
+        BackupRestoreDialog(
+            colorCount = usedColorsCount,
+            customFontCount = customFontsCount,
+            presetCount = highlightPresets.size,
+            backupState = backupState,
+            onExportBackup = onExportBackup,
+            onImportBackup = onImportBackup,
+            onShareBackup = onShareBackup,
+            onDismiss = {
+                onClearBackupStatus()
+                showBackupDialog = false
             }
         )
     }

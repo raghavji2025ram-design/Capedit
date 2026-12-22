@@ -166,8 +166,81 @@ data class Segment(
     val animationDirection: CaptionAnimationDirection = CaptionAnimationDirection.DEFAULT,
     val animationSpeed: Float = 1f,
     val easingCurve: EasingCurve = EasingCurve(),
-    val keyframes: List<CaptionKeyframe> = emptyList()
+    val keyframes: List<CaptionKeyframe> = emptyList(),
+    val boxOffsetX: Float? = null,
+    val boxOffsetY: Float? = null,
+    val boxWidthFraction: Float? = null,
+    val boxHeightScale: Float? = null
 )
+
+@JsonClass(generateAdapter = true)
+data class HighlightPreset(
+    val id: String = UUID.randomUUID().toString(),
+    val name: String,
+    val style: Style,
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+@JsonClass(generateAdapter = true)
+data class BackupFont(
+    val familyName: String,
+    val isBundled: Boolean = false,
+    val ext: String = "ttf",
+    val base64Data: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class CapEditBackup(
+    val version: Int = 1,
+    val createdAt: Long = System.currentTimeMillis(),
+    val colors: List<String> = emptyList(),
+    val fonts: List<BackupFont> = emptyList(),
+    val presets: List<HighlightPreset> = emptyList()
+)
+
+fun effectiveBoxOffsetX(segment: Segment?, project: Project): Float =
+    (segment?.boxOffsetX ?: project.boxOffsetX).coerceIn(-0.44f, 0.44f)
+
+fun effectiveBoxOffsetY(segment: Segment?, project: Project): Float =
+    (segment?.boxOffsetY ?: project.boxOffsetY).coerceIn(-0.46f, 0.46f)
+
+fun effectiveBoxWidthFraction(segment: Segment?): Float =
+    (segment?.boxWidthFraction ?: 0.88f).coerceIn(0.28f, 1.0f)
+
+fun effectiveBoxHeightScale(segment: Segment?): Float =
+    (segment?.boxHeightScale ?: 1.0f).coerceIn(0.6f, 2.4f)
+
+fun collectUsedColors(
+    projects: List<Project>,
+    swatches: List<CustomSwatch>,
+    presets: List<HighlightPreset> = emptyList()
+): List<String> {
+    val ordered = LinkedHashSet<String>()
+    fun addColor(hex: String?) {
+        val clean = hex?.trim()?.uppercase(Locale.US) ?: return
+        if (clean.matches(Regex("^#([0-9A-F]{6}|[0-9A-F]{8})$"))) {
+            ordered.add(clean)
+        }
+    }
+    fun addFromStyle(st: Style) {
+        addColor(st.textColor)
+        addColor(st.gradientStart)
+        addColor(st.gradientEnd)
+        addColor(st.outlineColor)
+        addColor(st.boxColor)
+        addColor(st.boxBorderColor)
+        addColor(st.glowColor)
+    }
+    swatches.forEach { addColor(it.colorHex) }
+    presets.forEach { addFromStyle(it.style) }
+    projects.forEach { proj ->
+        addFromStyle(proj.globalStyle)
+        proj.segments.forEach { seg ->
+            seg.words.forEach { w -> w.style?.let(::addFromStyle) }
+        }
+    }
+    return ordered.toList()
+}
 
 data class Project(
     val id: String = UUID.randomUUID().toString(),

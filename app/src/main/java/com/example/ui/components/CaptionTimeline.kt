@@ -17,6 +17,8 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
@@ -41,9 +43,11 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DragIndicator
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.Icon
@@ -128,8 +132,10 @@ fun CaptionTimeline(
     onUpdateSegmentTiming: (segmentId: String, newStartMs: Long, newEndMs: Long) -> Unit,
     onMoveSegmentStart: (segmentId: String) -> Unit = onTrimSegmentStart,
     onMoveSegment: (segmentId: String, newStartMs: Long) -> Unit = { _, _ -> },
-    onCutSegment: (segmentId: String, cutMs: Long) -> Unit = { _, _ -> },
+    onCutSegment: (segmentId: String, cutMs: Long) -> String? = { _, _ -> null },
     onDeleteSegment: (segmentId: String) -> Unit = {},
+    onEditSegment: (Segment) -> Unit = {},
+    onAdjustSegmentTiming: (Segment) -> Unit = {},
     onClearSelection: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -369,18 +375,69 @@ fun CaptionTimeline(
                     )
 
                     Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(CapChip)
+                                .border(1.dp, CapAccentCyan.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
+                                .clickable { onEditSegment(cue) }
+                                .padding(horizontal = 8.dp, vertical = 5.dp)
+                                .testTag("timeline_edit_button"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Edit,
+                                contentDescription = "Edit caption text",
+                                tint = CapAccentCyan,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = "Edit",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = CapAccentCyan
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(CapChip)
+                                .border(1.dp, CapDivider, RoundedCornerShape(8.dp))
+                                .clickable { onAdjustSegmentTiming(cue) }
+                                .padding(horizontal = 8.dp, vertical = 5.dp)
+                                .testTag("timeline_timing_button"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Schedule,
+                                contentDescription = "Adjust clip timing",
+                                tint = CapTextPrimary,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = "Time",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = CapTextPrimary
+                            )
+                        }
+
                         Row(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(if (canCut) CapSelectionYellow else CapChip)
                                 .clickable(enabled = canCut) {
-                                    onCutSegment(cue.id, playbackMs)
-                                    activeActionSegmentId = null
+                                    val newId = onCutSegment(cue.id, playbackMs)
+                                    activeActionSegmentId = newId ?: cue.id
                                 }
-                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                                .padding(horizontal = 9.dp, vertical = 5.dp)
                                 .testTag("timeline_cut_button"),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -408,7 +465,7 @@ fun CaptionTimeline(
                                     onDeleteSegment(cue.id)
                                     activeActionSegmentId = null
                                 }
-                                .padding(horizontal = 8.dp, vertical = 5.dp)
+                                .padding(horizontal = 7.dp, vertical = 5.dp)
                                 .testTag("timeline_delete_button"),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(3.dp)
@@ -418,12 +475,6 @@ fun CaptionTimeline(
                                 contentDescription = "Delete caption",
                                 tint = CapDanger,
                                 modifier = Modifier.size(14.dp)
-                            )
-                            Text(
-                                text = "Delete",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = CapDanger
                             )
                         }
 

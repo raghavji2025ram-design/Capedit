@@ -11,11 +11,13 @@ import com.example.ai.TranscriptionStage
 import com.example.data.local.CapEditDatabase
 import com.example.data.local.CapEditRepository
 import com.example.data.model.CaptionAnimation
+import com.example.data.model.CaptionKeyframe
 import com.example.data.model.CaptionLanguage
 import com.example.data.model.CaptionPacing
 import com.example.data.model.CaptionPosition
 import com.example.data.model.CustomFont
 import com.example.data.model.CustomSwatch
+import com.example.data.model.EasingCurve
 import com.example.data.model.EditorMode
 import com.example.data.model.EditorSnapshot
 import com.example.data.model.ExportFormat
@@ -57,6 +59,11 @@ sealed interface AppScreen {
     data object Home : AppScreen
     data object Processing : AppScreen
     data object Editor : AppScreen
+}
+
+enum class ImportLaunchMode {
+    AI_EDIT,
+    MANUAL_EDIT
 }
 
 data class PendingImport(
@@ -145,11 +152,15 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
     private val _canRedo = MutableStateFlow(false)
     val canRedo: StateFlow<Boolean> = _canRedo.asStateFlow()
 
+    private val _previewStopAtMs = MutableStateFlow<Long?>(null)
+    val previewStopAtMs: StateFlow<Long?> = _previewStopAtMs.asStateFlow()
+
     private var autosaveJob: Job? = null
     private var transcriptionJob: Job? = null
     private var exportJob: Job? = null
     private var activeVideoMetaForRetry: VideoMetadata? = null
     private var activeExistingProjectForRetranscribe: Project? = null
+    private var pendingLaunchMode: ImportLaunchMode = ImportLaunchMode.AI_EDIT
 
     init {
         viewModelScope.launch {
@@ -170,13 +181,32 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
 
     // ---- Import & Project Management ----
 
+    fun setImportLaunchMode(mode: ImportLaunchMode) {
+        pendingLaunchMode = mode
+    }
+
     fun onVideoSelected(uri: Uri) {
+        val launchMode = pendingLaunchMode
+        pendingLaunchMode = ImportLaunchMode.AI_EDIT
         viewModelScope.launch {
             _toastMessage.value = "Importing video…"
             val result = AudioExtractor.importVideoToAppStorage(context, uri)
             result.onSuccess { meta ->
                 _toastMessage.value = null
-                _pendingImport.value = PendingImport(metadata = meta)
+                if (launchMode == ImportLaunchMode.MANUAL_EDIT) {
+                    val starterProject = Project(
+                        title = meta.title,
+                        videoPath = meta.localFile.absolutePath,
+                        durationMs = meta.durationMs,
+                        language = CaptionLanguage.HINGLISH,
+                        segments = emptyList()
+                    )
+                    repository.saveProject(starterProject)
+                    openProject(starterProject)
+                    _toastMessage.value = "Manual editor ready — tap Captions or import .SRT"
+                } else {
+                    _pendingImport.value = PendingImport(metadata = meta)
+                }
             }.onFailure { err ->
                 _toastMessage.value = err.localizedMessage ?: "Failed to import video."
             }
@@ -453,16 +483,44 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun togglePlayPause() {
+        _previewStopAtMs.value = null
         _isPlaying.update { !it }
     }
 
     fun setPlaying(playing: Boolean) {
+        if (!playing) _previewStopAtMs.value = null
         _isPlaying.value = playing
+    }
+
+    /**
+     * Auto-plays a specific caption segment from its exact start and stops cleanly at its end.
+     */
+    fun previewSegmentOnce(segment: Segment? = null) {
+        val project = _currentProject.value ?: return
+        val target = segment
+            ?: project.segments.firstOrNull { seg -> seg.words.any { it.id in _selectedWordIds.value } }
+            ?: project.segments.firstOrNull { _playbackMs.value in it.start..it.end }
+            ?: project.segments.firstOrNull()
+            ?: return
+        val start = target.start.coerceAtLeast(0L)
+        val end = target.end.coerceAtLeast(start + 150L)
+        _previewStopAtMs.value = end
+        _playbackMs.value = start
+        _seekRequestMs.value = start
+        _isPlaying.value = true
     }
 
     fun updatePlaybackPosition(ms: Long) {
         val maxDur = _currentProject.value?.durationMs?.takeIf { it > 0L } ?: Long.MAX_VALUE
-        _playbackMs.value = ms.coerceIn(0L, maxDur)
+        val clamped = ms.coerceIn(0L, maxDur)
+        val stopAt = _previewStopAtMs.value
+        if (stopAt != null && clamped >= stopAt) {
+            _playbackMs.value = stopAt.coerceIn(0L, maxDur)
+            _previewStopAtMs.value = null
+            _isPlaying.value = false
+            return
+        }
+        _playbackMs.value = clamped
     }
 
     fun syncProjectDurationIfNeeded(detectedMs: Long) {
@@ -476,6 +534,7 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun seekTo(ms: Long) {
+        _previewStopAtMs.value = null
         val clamped = ms.coerceIn(0L, _currentProject.value?.durationMs ?: Long.MAX_VALUE)
         _playbackMs.value = clamped
         _seekRequestMs.value = clamped
@@ -714,7 +773,8 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
                         animation = seg.animation,
                         animationDurationMs = seg.animationDurationMs,
                         animationDirection = seg.animationDirection,
-                        animationSpeed = seg.animationSpeed
+                        animationSpeed = seg.animationSpeed,
+                        easingCurve = seg.easingCurve
                     )
                 )
             }
@@ -764,7 +824,8 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
                 animation = anim,
                 animationDurationMs = g.animationDurationMs.coerceIn(1L, 10_000L),
                 animationDirection = g.animationDirection,
-                animationSpeed = g.animationSpeed.coerceIn(0.25f, 4.0f)
+                animationSpeed = g.animationSpeed.coerceIn(0.25f, 4.0f),
+                easingCurve = g.easingCurve
             )
             project.copy(segments = sanitizeSegmentTimings(project.segments + seg, project.durationMs))
         }
@@ -863,15 +924,15 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
         _selectedWordIds.value = emptySet()
     }
 
-    fun cutSegmentAtTime(segmentId: String, cutMs: Long) {
-        val current = _currentProject.value ?: return
-        val target = current.segments.firstOrNull { it.id == segmentId } ?: return
-        if (target.words.isEmpty()) return
+    fun cutSegmentAtTime(segmentId: String, cutMs: Long): String? {
+        val current = _currentProject.value ?: return null
+        val target = current.segments.firstOrNull { it.id == segmentId } ?: return null
+        if (target.words.isEmpty()) return null
 
         val segSpan = target.end - target.start
         if (segSpan < 300L) {
             _toastMessage.value = "Caption is too short to cut"
-            return
+            return null
         }
 
         val splitAt = if (cutMs in (target.start + 150L)..(target.end - 150L)) {
@@ -905,10 +966,19 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
             }
         }
 
+        val splitFrac = ((splitAt - target.start).toFloat() / segSpan.coerceAtLeast(1L)).coerceIn(0.05f, 0.95f)
+        val firstKeyframes = target.keyframes
+            .filter { it.timeFraction <= splitFrac }
+            .map { it.copy(timeFraction = (it.timeFraction / splitFrac).coerceIn(0f, 1f)) }
+        val secondKeyframes = target.keyframes
+            .filter { it.timeFraction >= splitFrac }
+            .map { it.copy(timeFraction = ((it.timeFraction - splitFrac) / (1f - splitFrac)).coerceIn(0f, 1f)) }
+
         val partA = target.copy(
             start = target.start,
             end = splitAt,
-            words = firstWords
+            words = firstWords,
+            keyframes = firstKeyframes
         )
         val partB = Segment(
             id = UUID.randomUUID().toString(),
@@ -918,7 +988,9 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
             animation = target.animation,
             animationDurationMs = target.animationDurationMs,
             animationDirection = target.animationDirection,
-            animationSpeed = target.animationSpeed
+            animationSpeed = target.animationSpeed,
+            easingCurve = target.easingCurve,
+            keyframes = secondKeyframes
         )
 
         pushSnapshotAndApply { project ->
@@ -929,7 +1001,8 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
         }
         _selectedWordIds.value = emptySet()
         seekTo(splitAt)
-        _toastMessage.value = "Caption split into 2 clips"
+        _toastMessage.value = "Split into 2 clips — tap Edit or Timing"
+        return partB.id
     }
 
     // ---- Highlight Mode & Global Style ----
@@ -1088,7 +1161,8 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
                     animation = g.animation ?: seg.animation,
                     animationDurationMs = g.animationDurationMs.coerceIn(1L, 10_000L),
                     animationDirection = g.animationDirection,
-                    animationSpeed = g.animationSpeed.coerceIn(0.25f, 4.0f)
+                    animationSpeed = g.animationSpeed.coerceIn(0.25f, 4.0f),
+                    easingCurve = g.easingCurve
                 )
             },
             current.durationMs
@@ -1101,7 +1175,8 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
         animation: CaptionAnimation,
         durationMs: Long,
         direction: com.example.data.model.CaptionAnimationDirection = com.example.data.model.CaptionAnimationDirection.DEFAULT,
-        speed: Float = _currentProject.value?.globalStyle?.animationSpeed ?: 1f
+        speed: Float = _currentProject.value?.globalStyle?.animationSpeed ?: 1f,
+        autoPreview: Boolean = false
     ) {
         val clampedDur = durationMs.coerceIn(1L, 10_000L)
         val clampedSpeed = speed.coerceIn(0.25f, 4.0f)
@@ -1133,6 +1208,115 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
                             } ?: w
                         }
                     )
+                }
+            )
+        }
+        if (autoPreview) {
+            previewSegmentOnce()
+        }
+    }
+
+    fun updateEasingCurve(curve: EasingCurve, autoPreview: Boolean = false) {
+        pushSnapshotAndApply { project ->
+            project.copy(
+                globalStyle = project.globalStyle.copy(easingCurve = curve),
+                segments = project.segments.map { seg ->
+                    seg.copy(
+                        easingCurve = curve,
+                        words = seg.words.map { w ->
+                            w.style?.let { st -> w.copy(style = st.copy(easingCurve = curve)) } ?: w
+                        }
+                    )
+                }
+            )
+        }
+        if (autoPreview) {
+            previewSegmentOnce()
+        }
+    }
+
+    fun addOrUpdateKeyframe(
+        segmentId: String,
+        timeFraction: Float,
+        transform: (CaptionKeyframe) -> CaptionKeyframe = { it },
+        autoPreview: Boolean = false
+    ): String? {
+        val frac = timeFraction.coerceIn(0f, 1f)
+        var targetKfId: String? = null
+        pushSnapshotAndApply { project ->
+            project.copy(
+                segments = project.segments.map { seg ->
+                    if (seg.id != segmentId) return@map seg
+                    val existing = seg.keyframes.firstOrNull { kotlin.math.abs(it.timeFraction - frac) <= 0.04f }
+                    val updatedList = if (existing != null) {
+                        val updated = transform(existing)
+                        targetKfId = updated.id
+                        seg.keyframes.map { if (it.id == existing.id) updated else it }
+                    } else {
+                        val eval = com.example.data.model.evaluateKeyframes(seg, seg.start + ((seg.end - seg.start) * frac).toLong(), seg.easingCurve)
+                        val fresh = transform(
+                            CaptionKeyframe(
+                                timeFraction = frac,
+                                offsetX = eval.offsetX,
+                                offsetY = eval.offsetY,
+                                scale = eval.scale,
+                                rotationDeg = eval.rotationDeg,
+                                alpha = eval.alpha,
+                                easing = seg.easingCurve
+                            )
+                        )
+                        targetKfId = fresh.id
+                        (seg.keyframes + fresh).sortedBy { it.timeFraction }
+                    }
+                    seg.copy(keyframes = updatedList)
+                }
+            )
+        }
+        if (autoPreview) {
+            val updatedSeg = _currentProject.value?.segments?.firstOrNull { it.id == segmentId }
+            previewSegmentOnce(updatedSeg)
+        }
+        return targetKfId
+    }
+
+    fun updateKeyframeById(
+        segmentId: String,
+        keyframeId: String,
+        transform: (CaptionKeyframe) -> CaptionKeyframe
+    ) {
+        val current = _currentProject.value ?: return
+        val updated = current.copy(
+            segments = current.segments.map { seg ->
+                if (seg.id != segmentId) return@map seg
+                seg.copy(
+                    keyframes = seg.keyframes
+                        .map { if (it.id == keyframeId) transform(it) else it }
+                        .sortedBy { it.timeFraction }
+                )
+            },
+            updatedAt = System.currentTimeMillis()
+        )
+        _currentProject.value = updated
+        scheduleAutosave(updated)
+    }
+
+    fun deleteKeyframe(segmentId: String, keyframeId: String) {
+        pushSnapshotAndApply { project ->
+            project.copy(
+                segments = project.segments.map { seg ->
+                    if (seg.id != segmentId) return@map seg
+                    seg.copy(keyframes = seg.keyframes.filterNot { it.id == keyframeId })
+                }
+            )
+        }
+    }
+
+    fun clearKeyframes(segmentId: String) {
+        pushSnapshotAndApply { project ->
+            project.copy(
+                segments = project.segments.map { seg ->
+                    if (seg.id != segmentId) return@map seg
+                    seg.copy(keyframes = emptyList())
                 }
             )
         }

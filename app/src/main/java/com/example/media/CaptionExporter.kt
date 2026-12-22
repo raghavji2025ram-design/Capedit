@@ -45,9 +45,157 @@ data class ExportResult(
 
 object CaptionExporter {
 
-    private const val EXPORT_W = 1080
-    private const val EXPORT_H = 1920
-    private const val EXPORT_FPS = 30
+    private data class SourceVideoSpecs(
+        val rawWidth: Int,
+        val rawHeight: Int,
+        val rotationDeg: Int,
+        val displayWidth: Int,
+        val displayHeight: Int,
+        val fps: Int,
+        val bitrate: Int,
+        val durationMs: Long
+    )
+
+    private fun probeVideoSpecs(videoPath: String, fallbackDurationMs: Long): SourceVideoSpecs {
+        val retriever = MediaMetadataRetriever()
+        val extractor = MediaExtractor()
+        var rawW = 1080
+        var rawH = 1920
+        var rotation = 0
+        var durationMs = fallbackDurationMs.coerceAtLeast(1000L)
+        var detectedBitrate = 0
+        var detectedFps = 0f
+
+        try {
+            retriever.setDataSource(videoPath)
+            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull()?.let {
+                if (it > 0) rawW = it
+            }
+            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull()?.let {
+                if (it > 0) rawH = it
+            }
+            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull()?.let {
+                rotation = ((it % 360) + 360) % 360
+            }
+            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()?.let {
+                if (it > 0L) durationMs = maxOf(durationMs, it)
+            }
+            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_BITRATE)?.toIntOrNull()?.let {
+                if (it > 0) detectedBitrate = it
+            }
+        } catch (_: Throwable) {
+        } finally {
+            runCatching { retriever.release() }
+        }
+
+        try {
+            extractor.setDataSource(videoPath)
+            for (i in 0 until extractor.trackCount) {
+                val tf = extractor.getTrackFormat(i)
+                val mime = tf.getString(MediaFormat.KEY_MIME).orEmpty()
+                if (mime.startsWith("video/")) {
+                    if (tf.containsKey(MediaFormat.KEY_WIDTH)) {
+                        val w = tf.getInteger(MediaFormat.KEY_WIDTH)
+                        if (w > 0) rawW = w
+                    }
+                    if (tf.containsKey(MediaFormat.KEY_HEIGHT)) {
+                        val h = tf.getInteger(MediaFormat.KEY_HEIGHT)
+                        if (h > 0) rawH = h
+                    }
+                    if (tf.containsKey(MediaFormat.KEY_ROTATION)) {
+                        rotation = ((tf.getInteger(MediaFormat.KEY_ROTATION) % 360) + 360) % 360
+                    }
+                    if (tf.containsKey(MediaFormat.KEY_FRAME_RATE)) {
+                        detectedFps = try {
+                            tf.getInteger(MediaFormat.KEY_FRAME_RATE).toFloat()
+                        } catch (_: Throwable) {
+                            try { tf.getFloat(MediaFormat.KEY_FRAME_RATE) } catch (_: Throwable) { 0f }
+                        }
+                    }
+                    if (detectedFps <= 1f) {
+                        // Estimate true FPS from actual video sample count
+                        extractor.selectTrack(i)
+                        var sampleCount = 0
+                        var firstPts = -1L
+                        var lastPts = 0L
+                        while (extractor.sampleTime >= 0L && sampleCount < 1800) {
+                            val t = extractor.sampleTime
+                            if (firstPts < 0L) firstPts = t
+                            lastPts = t
+                            sampleCount++
+                            if (!extractor.advance()) break
+                        }
+                        val spanSec = ((lastPts - firstPts).coerceAtLeast(1L)) / 1_000_000f
+                        if (sampleCount >= 4 && spanSec > 0.1f) {
+                            detectedFps = sampleCount / spanSec
+                        }
+                    }
+                    break
+                }
+            }
+        } catch (_: Throwable) {
+        } finally {
+            runCatching { extractor.release() }
+        }
+
+        val fps = if (detectedFps > 1f) {
+            when {
+                detectedFps >= 55f -> 60
+                detectedFps >= 45f -> 50
+                detectedFps >= 28f -> 30
+                detectedFps >= 24.5f -> 25
+                else -> 24
+            }
+        } else 30
+
+        val isRotated = rotation == 90 || rotation == 270
+        val dispW = (if (isRotated) rawH else rawW).coerceAtLeast(2) and -2
+        val dispH = (if (isRotated) rawW else rawH).coerceAtLeast(2) and -2
+
+        val pixels = dispW.toLong() * dispH.toLong()
+        val qualityFloor = ((pixels * fps) / 8L).toInt().coerceIn(5_000_000, 22_000_000)
+        val bitrate = if (detectedBitrate > 0) {
+            maxOf(detectedBitrate, qualityFloor).coerceIn(5_000_000, 24_000_000)
+        } else {
+            qualityFloor
+        }
+
+        return SourceVideoSpecs(
+            rawWidth = rawW,
+            rawHeight = rawH,
+            rotationDeg = rotation,
+            displayWidth = dispW,
+            displayHeight = dispH,
+            fps = fps,
+            bitrate = bitrate,
+            durationMs = durationMs
+        )
+    }
+
+    private fun resolveSupportedEncoderSize(
+        encoder: MediaCodec,
+        desiredW: Int,
+        desiredH: Int
+    ): Pair<Int, Int> {
+        val evenW = desiredW.coerceAtLeast(2) and -2
+        val evenH = desiredH.coerceAtLeast(2) and -2
+        val caps = runCatching {
+            encoder.codecInfo.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC)?.videoCapabilities
+        }.getOrNull() ?: return evenW to evenH
+
+        if (caps.isSizeSupported(evenW, evenH)) return evenW to evenH
+
+        val maxSide = maxOf(evenW, evenH).toFloat()
+        for (targetMax in listOf(1920f, 1600f, 1280f, 1080f, 960f, 720f)) {
+            if (maxSide <= targetMax) continue
+            val scale = targetMax / maxSide
+            val sw = (evenW * scale).toInt().coerceAtLeast(2) and -2
+            val sh = (evenH * scale).toInt().coerceAtLeast(2) and -2
+            if (caps.isSizeSupported(sw, sh)) return sw to sh
+        }
+        return (caps.supportedWidths.upper.coerceAtMost(evenW) and -2).coerceAtLeast(2) to
+            (caps.supportedHeights.upper.coerceAtMost(evenH) and -2).coerceAtLeast(2)
+    }
 
     suspend fun exportProject(
         context: Context,
@@ -126,6 +274,13 @@ object CaptionExporter {
     }
 
     fun buildAss(project: Project): String {
+        val specs = if (project.videoPath.isNotBlank() && File(project.videoPath).exists()) {
+            probeVideoSpecs(project.videoPath, project.durationMs)
+        } else {
+            SourceVideoSpecs(1080, 1920, 0, 1080, 1920, 30, 8_000_000, project.durationMs)
+        }
+        val assW = specs.displayWidth
+        val assH = specs.displayHeight
         val g = project.globalStyle
         val primaryAss = argbToAssColor(parseHexColorInt(g.textColor, Color.WHITE))
         val outlineAss = argbToAssColor(parseHexColorInt(g.outlineColor, Color.BLACK))
@@ -134,16 +289,17 @@ object CaptionExporter {
         val italicFlag = if (g.italic) -1 else 0
         val underlineFlag = if (g.underline) -1 else 0
         val borderStyle = if (!g.boxColor.isNullOrBlank()) 3 else 1
-        val fontSizePx = (g.size * 2.8f).toInt().coerceIn(28, 160)
-        val posX = (EXPORT_W * (0.5f + project.boxOffsetX)).toInt()
-        val posY = (EXPORT_H * (0.5f + project.boxOffsetY)).toInt()
+        val fontSizeScale = assW / 1080f
+        val fontSizePx = (g.size * 2.8f * fontSizeScale).toInt().coerceIn(22, 180)
+        val posX = (assW * (0.5f + project.boxOffsetX)).toInt()
+        val posY = (assH * (0.5f + project.boxOffsetY)).toInt()
 
         val sb = StringBuilder()
         sb.appendLine("[Script Info]")
         sb.appendLine("Title: ${project.title.replace("\n", " ")}")
         sb.appendLine("ScriptType: v4.00+")
-        sb.appendLine("PlayResX: $EXPORT_W")
-        sb.appendLine("PlayResY: $EXPORT_H")
+        sb.appendLine("PlayResX: $assW")
+        sb.appendLine("PlayResY: $assH")
         sb.appendLine("WrapStyle: 0")
         sb.appendLine()
         sb.appendLine("[V4+ Styles]")
@@ -163,9 +319,10 @@ object CaptionExporter {
             val isRightDir = seg.animationDirection == com.example.data.model.CaptionAnimationDirection.RIGHT
             val speed = seg.animationSpeed.coerceIn(0.25f, 4.0f)
             val animDur = (seg.animationDurationMs.coerceIn(1L, 10_000L) / speed).toLong().coerceIn(1L, 40_000L)
+            val moveDist = (86 * fontSizeScale).toInt()
             val animTag = when {
                 isRightDir && seg.animation != CaptionAnimation.NONE ->
-                    "\\move(${posX - 86},$posY,$posX,$posY,0,$animDur)\\fad(${(animDur / 3).coerceAtLeast(1L)},180)"
+                    "\\move(${posX - moveDist},$posY,$posX,$posY,0,$animDur)\\fad(${(animDur / 3).coerceAtLeast(1L)},180)"
                 seg.animation == CaptionAnimation.FADE || seg.animation == CaptionAnimation.SPARKLE_FADE ->
                     "\\pos($posX,$posY)\\fad($animDur,220)"
                 seg.animation == CaptionAnimation.BLUR_REVEAL ->
@@ -177,11 +334,11 @@ object CaptionExporter {
                 seg.animation == CaptionAnimation.CINEMATIC_ZOOM ->
                     "\\pos($posX,$posY)\\fscx92\\fscy92\\fad(${(animDur / 3).coerceAtLeast(1L)},180)\\t(0,$animDur,\\fscx108\\fscy108)"
                 seg.animation == CaptionAnimation.SMOOTH_RISE || seg.animation == CaptionAnimation.SLIDE_UP ->
-                    "\\move($posX,${posY + 42},$posX,$posY,0,$animDur)\\fad(${(animDur / 2).coerceAtLeast(1L)},0)"
+                    "\\move($posX,${posY + (42 * fontSizeScale).toInt()},$posX,$posY,0,$animDur)\\fad(${(animDur / 2).coerceAtLeast(1L)},0)"
                 seg.animation == CaptionAnimation.SLIDE_LEFT ->
-                    "\\move(${posX + 90},$posY,$posX,$posY,0,$animDur)\\fad(${(animDur / 3).coerceAtLeast(1L)},0)"
+                    "\\move(${posX + moveDist},$posY,$posX,$posY,0,$animDur)\\fad(${(animDur / 3).coerceAtLeast(1L)},0)"
                 seg.animation == CaptionAnimation.FLOAT_DRIFT ->
-                    "\\move($posX,${posY + 18},$posX,${posY - 12},0,$animDur)\\fad(${(animDur / 2).coerceAtLeast(1L)},180)"
+                    "\\move($posX,${posY + (18 * fontSizeScale).toInt()},$posX,${posY - (12 * fontSizeScale).toInt()},0,$animDur)\\fad(${(animDur / 2).coerceAtLeast(1L)},180)"
                 seg.animation == CaptionAnimation.GLOW_PULSE ->
                     "\\pos($posX,$posY)\\blur5\\t(0,${(animDur / 2).coerceAtLeast(1L)},\\blur10)\\t(${(animDur / 2).coerceAtLeast(1L)},$animDur,\\blur4)"
                 seg.animation == CaptionAnimation.HEARTBEAT ->
@@ -199,11 +356,10 @@ object CaptionExporter {
                     if (st != null) {
                         val c = argbToAssColor(parseHexColorInt(st.gradientStart ?: st.textColor, Color.WHITE))
                         val oc = argbToAssColor(parseHexColorInt(st.outlineColor, Color.BLACK))
-                        val fs = (st.size * 2.8f).toInt().coerceIn(28, 180)
+                        val fs = (st.size * 2.8f * fontSizeScale).toInt().coerceIn(22, 200)
                         val wBlur = if (st.glow) String.format(Locale.US, "\\blur%.1f", 3.5f * st.glowIntensity.coerceIn(0.2f, 1.5f)) else "\\blur0"
                         append("{\\fn${st.fontFamily}\\fs$fs\\b${if (st.bold) 1 else 0}\\i${if (st.italic) 1 else 0}\\u${if (st.underline) 1 else 0}\\1c$c\\3c$oc\\bord${st.outlineWidth.toInt()}$wBlur}")
                         append(escaped)
-                        // Restore default style fields WITHOUT {\r} so \pos/\move/\frz rotation stay intact
                         val gBlur = if (g.glow) String.format(Locale.US, "\\blur%.1f", 3.5f * g.glowIntensity.coerceIn(0.2f, 1.5f)) else "\\blur0"
                         append("{\\fn${g.fontFamily}\\fs$fontSizePx\\b$boldFlag\\i$italicFlag\\u$underlineFlag\\1c$primaryAss\\3c$outlineAss\\bord${g.outlineWidth.toInt()}$gBlur}")
                     } else {
@@ -230,10 +386,18 @@ object CaptionExporter {
         safeTitle: String,
         onProgress: (Float, String) -> Unit
     ): File {
-        val frameMs = 1000L / EXPORT_FPS
-        val totalFrames = ((project.durationMs / frameMs).toInt()).coerceAtLeast(1)
+        val specs = if (project.videoPath.isNotBlank() && File(project.videoPath).exists()) {
+            probeVideoSpecs(project.videoPath, project.durationMs)
+        } else {
+            SourceVideoSpecs(1080, 1920, 0, 1080, 1920, 30, 8_000_000, project.durationMs)
+        }
+        val outW = specs.displayWidth
+        val outH = specs.displayHeight
+        val fps = specs.fps
+        val frameMs = (1000L / fps).coerceAtLeast(16L)
+        val totalFrames = ((specs.durationMs * fps) / 1000L).toInt().coerceAtLeast(1)
         val activeFrames = (0 until totalFrames).filter { f ->
-            val t = f * frameMs
+            val t = (f * 1000L) / fps
             project.segments.any { t in it.start..it.end }
         }
         if (activeFrames.isEmpty()) {
@@ -241,24 +405,24 @@ object CaptionExporter {
         }
 
         val zipFile = File(exportDir, "${safeTitle}_overlay_png.zip")
-        val bitmap = Bitmap.createBitmap(EXPORT_W, EXPORT_H, Bitmap.Config.ARGB_8888)
+        val bitmap = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
 
         ZipOutputStream(FileOutputStream(zipFile)).use { zos ->
             val manifest = StringBuilder("frame,timeMs\n")
             activeFrames.forEachIndexed { idx, frameIndex ->
                 currentCoroutineContext().ensureActive()
-                val t = frameIndex * frameMs
+                val t = (frameIndex * 1000L) / fps
                 bitmap.eraseColor(Color.TRANSPARENT)
-                CaptionCanvasRenderer.drawCaptionOverlay(context, canvas, EXPORT_W, EXPORT_H, project, t)
+                CaptionCanvasRenderer.drawCaptionOverlay(context, canvas, outW, outH, project, t)
                 val entryName = String.format(Locale.US, "frame_%05d.png", frameIndex)
                 zos.putNextEntry(ZipEntry(entryName))
                 bitmap.compress(Bitmap.CompressFormat.PNG, 90, zos)
                 zos.closeEntry()
                 manifest.append("$entryName,$t\n")
-                if (idx % 5 == 0 || idx == activeFrames.lastIndex) {
+                if (idx % 6 == 0 || idx == activeFrames.lastIndex) {
                     val progress = (idx + 1).toFloat() / activeFrames.size
-                    onProgress(progress, "Rendering PNG frame ${idx + 1}/${activeFrames.size}…")
+                    onProgress(progress, "Rendering PNG frame ${idx + 1}/${activeFrames.size} (${outW}×${outH} • ${fps}fps)…")
                 }
             }
             zos.putNextEntry(ZipEntry("manifest.csv"))
@@ -270,8 +434,205 @@ object CaptionExporter {
     }
 
     /**
-     * Renders burned-in 1080x1920 30fps MP4 with exact frame presentation timestamps
-     * via COLOR_FormatYUV420Flexible ByteBuffer/Image encoder so video speed strictly matches audio.
+     * Fast sequential MediaExtractor + MediaCodec video decoder that decodes every true frame
+     * once in O(N) linear time instead of slow random-seek I-frame-only sampling.
+     */
+    private class SequentialVideoDecoder(videoPath: String) {
+        private val extractor = MediaExtractor()
+        private var decoder: MediaCodec? = null
+        private val bufferInfo = MediaCodec.BufferInfo()
+        private var inputEos = false
+        private var outputEos = false
+
+        var currentBitmap: Bitmap? = null
+            private set
+        var currentPtsUs: Long = -1L
+            private set
+
+        private var argbBuf = IntArray(0)
+        private var yBytes = ByteArray(0)
+        private var uBytes = ByteArray(0)
+        private var vBytes = ByteArray(0)
+
+        var isAvailable: Boolean = false
+            private set
+
+        init {
+            try {
+                extractor.setDataSource(videoPath)
+                var videoTrack = -1
+                var videoFormat: MediaFormat? = null
+                for (i in 0 until extractor.trackCount) {
+                    val tf = extractor.getTrackFormat(i)
+                    val mime = tf.getString(MediaFormat.KEY_MIME).orEmpty()
+                    if (mime.startsWith("video/")) {
+                        videoTrack = i
+                        videoFormat = tf
+                        break
+                    }
+                }
+                if (videoTrack >= 0 && videoFormat != null) {
+                    extractor.selectTrack(videoTrack)
+                    val mime = videoFormat.getString(MediaFormat.KEY_MIME)!!
+                    videoFormat.setInteger(
+                        MediaFormat.KEY_COLOR_FORMAT,
+                        MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible
+                    )
+                    val codec = MediaCodec.createDecoderByType(mime)
+                    codec.configure(videoFormat, null, null, 0)
+                    codec.start()
+                    decoder = codec
+                    isAvailable = true
+                }
+            } catch (_: Throwable) {
+                isAvailable = false
+                release()
+            }
+        }
+
+        fun frameAtOrBefore(targetPtsUs: Long, halfFrameUs: Long): Bitmap? {
+            val codec = decoder ?: return currentBitmap
+            if (!isAvailable) return currentBitmap
+
+            while (!outputEos && (currentBitmap == null || currentPtsUs + halfFrameUs < targetPtsUs)) {
+                if (!inputEos) {
+                    val inIdx = codec.dequeueInputBuffer(5_000L)
+                    if (inIdx >= 0) {
+                        val inBuf = codec.getInputBuffer(inIdx)
+                        val sampleSize = if (inBuf != null) extractor.readSampleData(inBuf, 0) else -1
+                        if (sampleSize < 0) {
+                            codec.queueInputBuffer(inIdx, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                            inputEos = true
+                        } else {
+                            val pts = extractor.sampleTime.coerceAtLeast(0L)
+                            codec.queueInputBuffer(inIdx, 0, sampleSize, pts, 0)
+                            extractor.advance()
+                        }
+                    }
+                }
+
+                val outIdx = codec.dequeueOutputBuffer(bufferInfo, 5_000L)
+                when {
+                    outIdx >= 0 -> {
+                        val isEos = (bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0
+                        if (bufferInfo.size > 0) {
+                            val img = try { codec.getOutputImage(outIdx) } catch (_: Throwable) { null }
+                            if (img != null) {
+                                try {
+                                    // Convert if this is the first frame or close to / past target timestamp
+                                    val pts = bufferInfo.presentationTimeUs
+                                    if (currentBitmap == null || pts + halfFrameUs >= targetPtsUs || isEos) {
+                                        decodeYuvImageToBitmap(img)
+                                        currentPtsUs = pts
+                                    } else {
+                                        // Update currentPtsUs so loop advances past older frames fast without needless RGB conversion
+                                        currentPtsUs = pts
+                                    }
+                                } finally {
+                                    img.close()
+                                }
+                            }
+                        }
+                        codec.releaseOutputBuffer(outIdx, false)
+                        if (isEos) outputEos = true
+                    }
+                    outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                        // Format updated; getOutputImage adapts automatically
+                    }
+                    outIdx == MediaCodec.INFO_TRY_AGAIN_LATER -> {
+                        if (inputEos) break
+                    }
+                }
+            }
+            return currentBitmap
+        }
+
+        private fun decodeYuvImageToBitmap(image: Image) {
+            val crop = image.cropRect
+            val w = crop.width().coerceAtLeast(1)
+            val h = crop.height().coerceAtLeast(1)
+            val bmp = currentBitmap?.takeIf { it.width == w && it.height == h }
+                ?: Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also {
+                    currentBitmap?.recycle()
+                    currentBitmap = it
+                    argbBuf = IntArray(w * h)
+                }
+
+            val yPlane = image.planes[0]
+            val uPlane = image.planes[1]
+            val vPlane = image.planes[2]
+
+            val yBuf = yPlane.buffer
+            val uBuf = uPlane.buffer
+            val vBuf = vPlane.buffer
+
+            val yLen = yBuf.remaining()
+            val uLen = uBuf.remaining()
+            val vLen = vBuf.remaining()
+            if (yBytes.size < yLen) yBytes = ByteArray(yLen)
+            if (uBytes.size < uLen) uBytes = ByteArray(uLen)
+            if (vBytes.size < vLen) vBytes = ByteArray(vLen)
+
+            yBuf.position(0); yBuf.get(yBytes, 0, yLen)
+            uBuf.position(0); uBuf.get(uBytes, 0, uLen)
+            vBuf.position(0); vBuf.get(vBytes, 0, vLen)
+
+            val yRowStride = yPlane.rowStride
+            val yPixStride = yPlane.pixelStride
+            val uRowStride = uPlane.rowStride
+            val uPixStride = uPlane.pixelStride
+            val vRowStride = vPlane.rowStride
+            val vPixStride = vPlane.pixelStride
+
+            val cropLeft = crop.left
+            val cropTop = crop.top
+            var outIdx = 0
+
+            for (row in 0 until h) {
+                val srcYRow = (cropTop + row) * yRowStride
+                val uvRow = (cropTop + row) shr 1
+                val srcURow = uvRow * uRowStride
+                val srcVRow = uvRow * vRowStride
+
+                for (col in 0 until w) {
+                    val srcX = cropLeft + col
+                    val yVal = (yBytes[(srcYRow + srcX * yPixStride).coerceIn(0, yLen - 1)].toInt() and 0xFF) - 16
+                    val uvCol = srcX shr 1
+                    val uVal = (uBytes[(srcURow + uvCol * uPixStride).coerceIn(0, uLen - 1)].toInt() and 0xFF) - 128
+                    val vVal = (vBytes[(srcVRow + uvCol * vPixStride).coerceIn(0, vLen - 1)].toInt() and 0xFF) - 128
+
+                    val y1192 = 1192 * (if (yVal < 0) 0 else yVal)
+                    var r = y1192 + 1634 * vVal
+                    var g = y1192 - 833 * vVal - 400 * uVal
+                    var b = y1192 + 2066 * uVal
+
+                    r = if (r < 0) 0 else if (r > 262143) 262143 else r
+                    g = if (g < 0) 0 else if (g > 262143) 262143 else g
+                    b = if (b < 0) 0 else if (b > 262143) 262143 else b
+
+                    argbBuf[outIdx++] = (0xFF shl 24) or
+                        ((r shr 10) shl 16) or
+                        ((g shr 10) shl 8) or
+                        (b shr 10)
+                }
+            }
+            bmp.setPixels(argbBuf, 0, w, 0, 0, w, h)
+        }
+
+        fun release() {
+            currentBitmap?.recycle()
+            currentBitmap = null
+            runCatching { decoder?.stop() }
+            runCatching { decoder?.release() }
+            decoder = null
+            runCatching { extractor.release() }
+            isAvailable = false
+        }
+    }
+
+    /**
+     * Renders burned-in MP4 preserving the source video's true resolution, FPS, bitrate,
+     * and original orientation using sequential MediaCodec decoding + bulk-array YUV420 encoding.
      */
     private suspend fun exportBurnedInMp4(
         context: Context,
@@ -283,31 +644,41 @@ object CaptionExporter {
         val outFile = File(exportDir, "${safeTitle}_captioned.mp4")
         if (outFile.exists()) outFile.delete()
 
-        val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, EXPORT_W, EXPORT_H).apply {
+        val specs = probeVideoSpecs(project.videoPath, project.durationMs)
+        val fps = specs.fps
+        val encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+        val (outW, outH) = resolveSupportedEncoderSize(encoder, specs.displayWidth, specs.displayHeight)
+
+        val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, outW, outH).apply {
             setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible)
-            setInteger(MediaFormat.KEY_BIT_RATE, 5_500_000)
-            setInteger(MediaFormat.KEY_FRAME_RATE, EXPORT_FPS)
+            setInteger(MediaFormat.KEY_BIT_RATE, specs.bitrate)
+            setInteger(MediaFormat.KEY_FRAME_RATE, fps)
             setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
         }
 
-        val encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
         encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
         encoder.start()
 
         val muxer = MediaMuxer(outFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+        muxer.setOrientationHint(0) // Source rotation is already applied during frame compositing
         val audioExtractor = MediaExtractor()
-        val retriever = MediaMetadataRetriever()
+        val seqDecoder = SequentialVideoDecoder(project.videoPath)
+        var fallbackRetriever: MediaMetadataRetriever? = null
+        var fallbackFrame: Bitmap? = null
         var videoTrackIndex = -1
         var audioTrackOut = -1
         var audioTrackIn = -1
         var muxerStarted = false
 
-        val frameBitmap = Bitmap.createBitmap(EXPORT_W, EXPORT_H, Bitmap.Config.ARGB_8888)
+        val frameBitmap = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
         val frameCanvas = Canvas(frameBitmap)
-        val argbPixels = IntArray(EXPORT_W * EXPORT_H)
+        val argbPixels = IntArray(outW * outH)
+        val yRowReuse = ByteArray(outW)
+        val uRowReuse = ByteArray(outW)
+        val vRowReuse = ByteArray(outW)
+        val nv12Reuse = ByteArray(outW * outH * 3 / 2)
 
         try {
-            retriever.setDataSource(project.videoPath)
             audioExtractor.setDataSource(project.videoPath)
             for (i in 0 until audioExtractor.trackCount) {
                 val tf = audioExtractor.getTrackFormat(i)
@@ -320,11 +691,14 @@ object CaptionExporter {
                 }
             }
 
-            val totalFrames = ((project.durationMs * EXPORT_FPS) / 1000L).toInt().coerceAtLeast(1)
+            if (!seqDecoder.isAvailable) {
+                fallbackRetriever = MediaMetadataRetriever().apply { setDataSource(project.videoPath) }
+            }
+
+            val totalFrames = ((specs.durationMs * fps) / 1000L).toInt().coerceAtLeast(1)
+            val halfFrameUs = (500_000L / fps).coerceAtLeast(1L)
             val bufferInfo = MediaCodec.BufferInfo()
             val bgPaint = Paint(Paint.FILTER_BITMAP_FLAG)
-            var lastVideoFrame: Bitmap? = null
-            var lastSampleFrameIndex = -99
             var lastVideoPtsUs = -1L
 
             fun drainEncoder(endOfStream: Boolean) {
@@ -333,7 +707,7 @@ object CaptionExporter {
                     val status = encoder.dequeueOutputBuffer(bufferInfo, if (endOfStream) 10_000L else 0L)
                     when {
                         status == MediaCodec.INFO_TRY_AGAIN_LATER -> {
-                            if (!endOfStream || ++emptyRetries > 80) break
+                            if (!endOfStream || ++emptyRetries > 100) break
                         }
                         status == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
                             if (!muxerStarted) {
@@ -363,32 +737,49 @@ object CaptionExporter {
                 }
             }
 
+            val rotDeg = specs.rotationDeg
+            val swapForRot = rotDeg == 90 || rotDeg == 270
+            val drawnW = if (swapForRot) outH else outW
+            val drawnH = if (swapForRot) outW else outH
+
             for (frameIdx in 0 until totalFrames) {
                 currentCoroutineContext().ensureActive()
-                val timeMs = (frameIdx * 1000L) / EXPORT_FPS
-                val ptsUs = (frameIdx * 1_000_000L) / EXPORT_FPS
+                val timeMs = (frameIdx * 1000L) / fps
+                val ptsUs = (frameIdx * 1_000_000L) / fps
 
-                // Sample video frame every 2 ticks (~15fps background decode, crisp 30fps caption animations)
-                if (frameIdx - lastSampleFrameIndex >= 2 || lastVideoFrame == null) {
-                    lastVideoFrame?.recycle()
-                    lastVideoFrame = retriever.getFrameAtTime(
+                val videoBmp: Bitmap? = if (seqDecoder.isAvailable) {
+                    seqDecoder.frameAtOrBefore(ptsUs, halfFrameUs)
+                } else {
+                    fallbackFrame?.recycle()
+                    fallbackFrame = fallbackRetriever?.getFrameAtTime(
                         timeMs * 1000L,
-                        MediaMetadataRetriever.OPTION_CLOSEST_SYNC
+                        MediaMetadataRetriever.OPTION_CLOSEST
                     )
-                    lastSampleFrameIndex = frameIdx
+                    fallbackFrame
                 }
 
                 frameCanvas.drawColor(Color.BLACK)
-                lastVideoFrame?.let { bmp ->
+                videoBmp?.let { bmp ->
                     val srcRect = Rect(0, 0, bmp.width, bmp.height)
-                    val dstRect = computeCenterFit(bmp.width, bmp.height, EXPORT_W, EXPORT_H)
-                    frameCanvas.drawBitmap(bmp, srcRect, dstRect, bgPaint)
+                    if (rotDeg == 0) {
+                        val dstRect = computeCenterFit(bmp.width, bmp.height, outW, outH)
+                        frameCanvas.drawBitmap(bmp, srcRect, dstRect, bgPaint)
+                    } else {
+                        frameCanvas.save()
+                        frameCanvas.translate(outW / 2f, outH / 2f)
+                        frameCanvas.rotate(rotDeg.toFloat())
+                        val dstRect = computeCenterFit(bmp.width, bmp.height, drawnW, drawnH)
+                        dstRect.offset(-drawnW / 2f, -drawnH / 2f)
+                        frameCanvas.drawBitmap(bmp, srcRect, dstRect, bgPaint)
+                        frameCanvas.restore()
+                    }
                 }
+
                 CaptionCanvasRenderer.drawCaptionOverlay(
                     context,
                     frameCanvas,
-                    EXPORT_W,
-                    EXPORT_H,
+                    outW,
+                    outH,
                     project,
                     timeMs
                 )
@@ -403,20 +794,20 @@ object CaptionExporter {
                 val inputImage = encoder.getInputImage(inIdx)
                 if (inputImage != null) {
                     try {
-                        frameBitmap.getPixels(argbPixels, 0, EXPORT_W, 0, 0, EXPORT_W, EXPORT_H)
-                        fillYuv420ImageFromArgb(inputImage, argbPixels, EXPORT_W, EXPORT_H)
+                        frameBitmap.getPixels(argbPixels, 0, outW, 0, 0, outW, outH)
+                        fillYuv420ImageFast(inputImage, argbPixels, outW, outH, yRowReuse, uRowReuse, vRowReuse)
                     } finally {
                         inputImage.close()
                     }
-                    encoder.queueInputBuffer(inIdx, 0, EXPORT_W * EXPORT_H * 3 / 2, ptsUs, 0)
+                    encoder.queueInputBuffer(inIdx, 0, outW * outH * 3 / 2, ptsUs, 0)
                 } else {
                     val inBuf = encoder.getInputBuffer(inIdx)
                     if (inBuf != null) {
                         inBuf.clear()
-                        frameBitmap.getPixels(argbPixels, 0, EXPORT_W, 0, 0, EXPORT_W, EXPORT_H)
-                        val yuvBytes = encodeNv12Bytes(argbPixels, EXPORT_W, EXPORT_H)
-                        val len = minOf(yuvBytes.size, inBuf.remaining())
-                        inBuf.put(yuvBytes, 0, len)
+                        frameBitmap.getPixels(argbPixels, 0, outW, 0, 0, outW, outH)
+                        encodeNv12BytesFast(argbPixels, outW, outH, nv12Reuse)
+                        val len = minOf(nv12Reuse.size, inBuf.remaining())
+                        inBuf.put(nv12Reuse, 0, len)
                         encoder.queueInputBuffer(inIdx, 0, len, ptsUs, 0)
                     } else {
                         encoder.queueInputBuffer(inIdx, 0, 0, ptsUs, 0)
@@ -427,11 +818,9 @@ object CaptionExporter {
 
                 if (frameIdx % 4 == 0 || frameIdx == totalFrames - 1) {
                     val p = ((frameIdx + 1).toFloat() / totalFrames) * 0.92f
-                    onProgress(p, "Encoding frame ${frameIdx + 1}/$totalFrames (1080×1920 • 30fps)…")
+                    onProgress(p, "Encoding frame ${frameIdx + 1}/$totalFrames (${outW}×${outH} • ${fps}fps)…")
                 }
             }
-
-            lastVideoFrame?.recycle()
 
             // Signal end of stream cleanly
             var eosIdx = encoder.dequeueInputBuffer(20_000L)
@@ -439,7 +828,7 @@ object CaptionExporter {
                 drainEncoder(false)
                 eosIdx = encoder.dequeueInputBuffer(20_000L)
             }
-            val endPtsUs = (totalFrames * 1_000_000L) / EXPORT_FPS
+            val endPtsUs = (totalFrames * 1_000_000L) / fps
             encoder.queueInputBuffer(eosIdx, 0, 0, endPtsUs, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
             drainEncoder(true)
 
@@ -453,7 +842,7 @@ object CaptionExporter {
                 val buf = ByteBuffer.allocate(maxAudioBytes)
                 val info = MediaCodec.BufferInfo()
                 var lastAudioPtsUs = -1L
-                val maxDurationUs = project.durationMs * 1000L + 250_000L
+                val maxDurationUs = specs.durationMs * 1000L + 250_000L
                 while (true) {
                     val size = audioExtractor.readSampleData(buf, 0)
                     if (size < 0) break
@@ -472,21 +861,31 @@ object CaptionExporter {
                 }
             }
 
-            onProgress(1f, "Export complete")
+            onProgress(1f, "Export complete (${outW}×${outH} • ${fps}fps)")
         } finally {
+            fallbackFrame?.recycle()
             frameBitmap.recycle()
+            seqDecoder.release()
+            runCatching { fallbackRetriever?.release() }
             runCatching { encoder.stop() }
             runCatching { encoder.release() }
             if (muxerStarted) runCatching { muxer.stop() }
             runCatching { muxer.release() }
             runCatching { audioExtractor.release() }
-            runCatching { retriever.release() }
         }
 
         return outFile
     }
 
-    private fun fillYuv420ImageFromArgb(image: Image, argb: IntArray, width: Int, height: Int) {
+    private fun fillYuv420ImageFast(
+        image: Image,
+        argb: IntArray,
+        width: Int,
+        height: Int,
+        yRow: ByteArray,
+        uRow: ByteArray,
+        vRow: ByteArray
+    ) {
         val yPlane = image.planes[0]
         val uPlane = image.planes[1]
         val vPlane = image.planes[2]
@@ -502,51 +901,104 @@ object CaptionExporter {
         val vRowStride = vPlane.rowStride
         val vPixelStride = vPlane.pixelStride
 
+        val yDirect = yPixelStride == 1
+        val uvPlanar = uPixelStride == 1 && vPixelStride == 1
+        val halfW = width shr 1
+
         var i = 0
         for (y in 0 until height) {
-            val yRowOffset = y * yRowStride
+            val evenY = (y and 1) == 0
             val uvRow = y shr 1
-            val uRowOffset = uvRow * uRowStride
-            val vRowOffset = uvRow * vRowStride
-            for (x in 0 until width) {
-                val c = argb[i++]
-                val r = (c shr 16) and 0xFF
-                val g = (c shr 8) and 0xFF
-                val b = c and 0xFF
-
-                val luma = (((66 * r + 129 * g + 25 * b + 128) shr 8) + 16).coerceIn(0, 255)
-                yBuf.put(yRowOffset + x * yPixelStride, luma.toByte())
-
-                if ((y and 1) == 0 && (x and 1) == 0) {
-                    val uvCol = x shr 1
-                    val uVal = (((-38 * r - 74 * g + 112 * b + 128) shr 8) + 128).coerceIn(0, 255)
-                    val vVal = (((112 * r - 94 * g - 18 * b + 128) shr 8) + 128).coerceIn(0, 255)
-                    uBuf.put(uRowOffset + uvCol * uPixelStride, uVal.toByte())
-                    vBuf.put(vRowOffset + uvCol * vPixelStride, vVal.toByte())
+            if (yDirect) {
+                if (evenY) {
+                    var uvCol = 0
+                    for (x in 0 until width) {
+                        val c = argb[i++]
+                        val r = (c shr 16) and 0xFF
+                        val g = (c shr 8) and 0xFF
+                        val b = c and 0xFF
+                        val luma = ((66 * r + 129 * g + 25 * b + 128) shr 8) + 16
+                        yRow[x] = (if (luma < 0) 0 else if (luma > 255) 255 else luma).toByte()
+                        if ((x and 1) == 0) {
+                            val uVal = ((-38 * r - 74 * g + 112 * b + 128) shr 8) + 128
+                            val vVal = ((112 * r - 94 * g - 18 * b + 128) shr 8) + 128
+                            uRow[uvCol] = (if (uVal < 0) 0 else if (uVal > 255) 255 else uVal).toByte()
+                            vRow[uvCol] = (if (vVal < 0) 0 else if (vVal > 255) 255 else vVal).toByte()
+                            uvCol++
+                        }
+                    }
+                    yBuf.position(y * yRowStride)
+                    yBuf.put(yRow, 0, width)
+                    if (uvPlanar) {
+                        uBuf.position(uvRow * uRowStride)
+                        uBuf.put(uRow, 0, halfW)
+                        vBuf.position(uvRow * vRowStride)
+                        vBuf.put(vRow, 0, halfW)
+                    } else {
+                        val uBase = uvRow * uRowStride
+                        val vBase = uvRow * vRowStride
+                        for (cIdx in 0 until halfW) {
+                            uBuf.put(uBase + cIdx * uPixelStride, uRow[cIdx])
+                            vBuf.put(vBase + cIdx * vPixelStride, vRow[cIdx])
+                        }
+                    }
+                } else {
+                    for (x in 0 until width) {
+                        val c = argb[i++]
+                        val r = (c shr 16) and 0xFF
+                        val g = (c shr 8) and 0xFF
+                        val b = c and 0xFF
+                        val luma = ((66 * r + 129 * g + 25 * b + 128) shr 8) + 16
+                        yRow[x] = (if (luma < 0) 0 else if (luma > 255) 255 else luma).toByte()
+                    }
+                    yBuf.position(y * yRowStride)
+                    yBuf.put(yRow, 0, width)
+                }
+            } else {
+                val yBase = y * yRowStride
+                val uBase = uvRow * uRowStride
+                val vBase = uvRow * vRowStride
+                for (x in 0 until width) {
+                    val c = argb[i++]
+                    val r = (c shr 16) and 0xFF
+                    val g = (c shr 8) and 0xFF
+                    val b = c and 0xFF
+                    val luma = ((66 * r + 129 * g + 25 * b + 128) shr 8) + 16
+                    yBuf.put(yBase + x * yPixelStride, (if (luma < 0) 0 else if (luma > 255) 255 else luma).toByte())
+                    if (evenY && (x and 1) == 0) {
+                        val uvCol = x shr 1
+                        val uVal = ((-38 * r - 74 * g + 112 * b + 128) shr 8) + 128
+                        val vVal = ((112 * r - 94 * g - 18 * b + 128) shr 8) + 128
+                        uBuf.put(uBase + uvCol * uPixelStride, (if (uVal < 0) 0 else if (uVal > 255) 255 else uVal).toByte())
+                        vBuf.put(vBase + uvCol * vPixelStride, (if (vVal < 0) 0 else if (vVal > 255) 255 else vVal).toByte())
+                    }
                 }
             }
         }
     }
 
-    private fun encodeNv12Bytes(argb: IntArray, width: Int, height: Int): ByteArray {
+    private fun encodeNv12BytesFast(argb: IntArray, width: Int, height: Int, outYuv: ByteArray) {
         val frameSize = width * height
-        val yuv = ByteArray(frameSize * 3 / 2)
         var yIndex = 0
         var uvIndex = frameSize
+        var i = 0
         for (y in 0 until height) {
+            val evenY = (y and 1) == 0
             for (x in 0 until width) {
-                val c = argb[y * width + x]
+                val c = argb[i++]
                 val r = (c shr 16) and 0xFF
                 val g = (c shr 8) and 0xFF
                 val b = c and 0xFF
-                yuv[yIndex++] = ((((66 * r + 129 * g + 25 * b + 128) shr 8) + 16).coerceIn(0, 255)).toByte()
-                if ((y and 1) == 0 && (x and 1) == 0) {
-                    yuv[uvIndex++] = ((((-38 * r - 74 * g + 112 * b + 128) shr 8) + 128).coerceIn(0, 255)).toByte()
-                    yuv[uvIndex++] = ((((112 * r - 94 * g - 18 * b + 128) shr 8) + 128).coerceIn(0, 255)).toByte()
+                val luma = ((66 * r + 129 * g + 25 * b + 128) shr 8) + 16
+                outYuv[yIndex++] = (if (luma < 0) 0 else if (luma > 255) 255 else luma).toByte()
+                if (evenY && (x and 1) == 0) {
+                    val uVal = ((-38 * r - 74 * g + 112 * b + 128) shr 8) + 128
+                    val vVal = ((112 * r - 94 * g - 18 * b + 128) shr 8) + 128
+                    outYuv[uvIndex++] = (if (uVal < 0) 0 else if (uVal > 255) 255 else uVal).toByte()
+                    outYuv[uvIndex++] = (if (vVal < 0) 0 else if (vVal > 255) 255 else vVal).toByte()
                 }
             }
         }
-        return yuv
     }
 
     private fun computeCenterFit(srcW: Int, srcH: Int, dstW: Int, dstH: Int): RectF {

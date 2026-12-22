@@ -11,7 +11,9 @@ import com.example.data.model.CaptionAnimation
 import com.example.data.model.Project
 import com.example.data.model.Style
 import com.example.data.model.Word
+import com.example.data.model.cubicBezierEase
 import com.example.data.model.effectiveStyleFor
+import com.example.data.model.evaluateKeyframes
 import com.example.data.model.parseHexColorInt
 import kotlin.math.PI
 import kotlin.math.cos
@@ -45,7 +47,10 @@ object CaptionCanvasRenderer {
         if (segment.words.isEmpty()) return
 
         val scaleFactor = canvasWidth / 360f
-        val rotRad = Math.toRadians(project.globalStyle.rotationDeg.toDouble())
+        val segCurve = segment.easingCurve
+        val kf = evaluateKeyframes(segment, timeMs, segCurve)
+        val combinedRotDeg = project.globalStyle.rotationDeg + kf.rotationDeg
+        val rotRad = Math.toRadians(combinedRotDeg.toDouble())
         val maxLineWidth = (canvasWidth * 0.88f) * kotlin.math.abs(cos(rotRad)).toFloat() +
             (canvasHeight * 0.90f) * kotlin.math.abs(sin(rotRad)).toFloat()
         val spaceBase = 10f * scaleFactor
@@ -126,14 +131,14 @@ object CaptionCanvasRenderer {
         }
         val totalHeight = lineHeights.sum()
 
-        val centerX = canvasWidth * (0.5f + project.boxOffsetX)
-        val centerY = canvasHeight * (0.5f + project.boxOffsetY)
-        val boxRotation = project.globalStyle.rotationDeg
+        val centerX = canvasWidth * (0.5f + project.boxOffsetX + kf.offsetX)
+        val centerY = canvasHeight * (0.5f + project.boxOffsetY + kf.offsetY)
 
         canvas.save()
-        // Apply global rotation around caption box center; each word animates smoothly individually
+        // Apply global + keyframe transform around caption box center; each word animates smoothly individually
         canvas.translate(centerX, centerY)
-        canvas.rotate(boxRotation)
+        canvas.rotate(combinedRotDeg)
+        canvas.scale(kf.scale, kf.scale)
         canvas.translate(-centerX, -centerY)
 
         var baselineCursorY = centerY - totalHeight / 2f
@@ -180,6 +185,10 @@ object CaptionCanvasRenderer {
                     continue
                 }
 
+                val wordCurve = if (hasCustomWordAnim) st.easingCurve else segCurve
+                val easedP = cubicBezierEase(wordProgress, wordCurve)
+                val clampedEasedAlpha = easedP.coerceIn(0f, 1f)
+
                 val rightGlideX = if (isRightDir && wordAnim != CaptionAnimation.NONE) {
                     val dist = when (wordAnim) {
                         CaptionAnimation.SLIDE_LEFT -> 74f
@@ -187,15 +196,15 @@ object CaptionCanvasRenderer {
                         CaptionAnimation.FLOAT_DRIFT -> 46f
                         else -> 44f
                     }
-                    -(1f - easeOutQuint(wordProgress)) * dist * scaleFactor
+                    -(1f - easedP) * dist * scaleFactor
                 } else 0f
 
                 val wScale = when (wordAnim) {
-                    CaptionAnimation.POP_IN -> popScale(wordProgress)
+                    CaptionAnimation.POP_IN -> 0.55f + 0.45f * easedP
                     CaptionAnimation.WORD_BOUNCE -> 1f + 0.16f * sin(wordProgress * PI.toFloat()).coerceAtLeast(0f)
-                    CaptionAnimation.SOFT_ZOOM -> 0.82f + 0.18f * (1f - (1f - wordProgress).pow(4))
-                    CaptionAnimation.CINEMATIC_ZOOM -> 0.88f + 0.20f * easeOutCubic(wordProgress)
-                    CaptionAnimation.BLUR_REVEAL -> 1.10f - 0.10f * easeOutCubic(wordProgress)
+                    CaptionAnimation.SOFT_ZOOM -> 0.82f + 0.18f * easedP
+                    CaptionAnimation.CINEMATIC_ZOOM -> 0.88f + 0.20f * easedP
+                    CaptionAnimation.BLUR_REVEAL -> 1.10f - 0.10f * easedP
                     CaptionAnimation.HEARTBEAT -> {
                         val beat = ((wordTimeSec * 1.7f) % 1f)
                         val t1 = if (beat < 0.16f) sin((beat / 0.16f) * PI.toFloat()) else 0f
@@ -208,10 +217,10 @@ object CaptionCanvasRenderer {
                 }
 
                 val wOffsetX = (when (wordAnim) {
-                    CaptionAnimation.SLIDE_LEFT -> if (isRightDir) 0f else (1f - easeOutQuint(wordProgress)) * 66f * scaleFactor
+                    CaptionAnimation.SLIDE_LEFT -> if (isRightDir) 0f else (1f - easedP) * 66f * scaleFactor
                     CaptionAnimation.FLOAT_DRIFT -> {
                         val drift = sin(wordTimeSec * 1.4f - globalWordIdx * 0.45f) * 7f * scaleFactor
-                        if (isRightDir) drift + 4f * scaleFactor * easeOutCubic(wordProgress) else drift
+                        if (isRightDir) drift + 4f * scaleFactor * easedP else drift
                     }
                     CaptionAnimation.GLITCH_SNAP ->
                         if (wordProgress < 0.48f) sin(wordProgress * 74f) * 12f * scaleFactor * (1f - wordProgress / 0.48f) else 0f
@@ -220,32 +229,33 @@ object CaptionCanvasRenderer {
 
                 val wOffsetY = when (wordAnim) {
                     CaptionAnimation.WORD_BOUNCE -> -8f * scaleFactor * sin(wordProgress * PI.toFloat()).coerceAtLeast(0f)
-                    CaptionAnimation.SLIDE_UP -> (1f - easeOutCubic(wordProgress)) * 28f * scaleFactor
-                    CaptionAnimation.SMOOTH_RISE -> (1f - easeOutQuint(wordProgress)) * 32f * scaleFactor
+                    CaptionAnimation.SLIDE_UP -> (1f - easedP) * 28f * scaleFactor
+                    CaptionAnimation.SMOOTH_RISE -> (1f - easedP) * 32f * scaleFactor
                     CaptionAnimation.FLOAT_DRIFT -> cos(wordTimeSec * 1.85f - globalWordIdx * 0.45f) * 8f * scaleFactor
-                    CaptionAnimation.SPARKLE_FADE -> (1f - easeOutCubic(wordProgress)) * 16f * scaleFactor
+                    CaptionAnimation.SPARKLE_FADE -> (1f - easedP) * 16f * scaleFactor
                     CaptionAnimation.WAVE -> sin((wavePhase - globalWordIdx * 0.55f).toDouble()).toFloat() * 5.8f * scaleFactor
                     else -> 0f
                 }
 
-                val wordAlpha = when (wordAnim) {
+                val rawWordAlpha = when (wordAnim) {
                     CaptionAnimation.NONE -> 1f
                     CaptionAnimation.POP_IN -> (wordProgress * 3.0f).coerceIn(0f, 1f)
-                    CaptionAnimation.FADE, CaptionAnimation.SLIDE_UP, CaptionAnimation.SLIDE_LEFT -> easeOutCubic(wordProgress)
+                    CaptionAnimation.FADE, CaptionAnimation.SLIDE_UP, CaptionAnimation.SLIDE_LEFT,
                     CaptionAnimation.SMOOTH_RISE, CaptionAnimation.SOFT_ZOOM, CaptionAnimation.CINEMATIC_ZOOM ->
-                        (1f - (1f - wordProgress).pow(3)).coerceIn(0f, 1f)
-                    CaptionAnimation.BLUR_REVEAL -> easeOutCubic(wordProgress).coerceIn(0.15f, 1f)
+                        clampedEasedAlpha
+                    CaptionAnimation.BLUR_REVEAL -> clampedEasedAlpha.coerceIn(0.15f, 1f)
                     CaptionAnimation.FLOAT_DRIFT -> (wordProgress * 2.5f).coerceIn(0f, 1f)
                     CaptionAnimation.SPARKLE_FADE ->
-                        (easeOutCubic(wordProgress) * (0.90f + 0.10f * sin(wordTimeSec * 5.2f))).coerceIn(0f, 1f)
+                        (clampedEasedAlpha * (0.90f + 0.10f * sin(wordTimeSec * 5.2f))).coerceIn(0f, 1f)
                     CaptionAnimation.GLITCH_SNAP ->
                         if (wordProgress < 0.35f && sin(wordProgress * 65f) > 0.55f) 0.52f else (wordProgress * 3.5f).coerceIn(0f, 1f)
                     else -> easeOutCubic((wordProgress * 2.2f).coerceIn(0f, 1f))
                 }
+                val wordAlpha = (rawWordAlpha * kf.alpha).coerceIn(0f, 1f)
 
                 val wBlur = when (wordAnim) {
-                    CaptionAnimation.BLUR_REVEAL -> (1f - easeOutCubic(wordProgress)).coerceIn(0f, 1f)
-                    CaptionAnimation.SPARKLE_FADE -> ((1f - easeOutCubic(wordProgress)) * 0.45f).coerceIn(0f, 1f)
+                    CaptionAnimation.BLUR_REVEAL -> (1f - clampedEasedAlpha).coerceIn(0f, 1f)
+                    CaptionAnimation.SPARKLE_FADE -> ((1f - clampedEasedAlpha) * 0.45f).coerceIn(0f, 1f)
                     else -> 0f
                 }
 

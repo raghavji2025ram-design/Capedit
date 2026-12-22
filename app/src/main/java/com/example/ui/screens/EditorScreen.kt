@@ -1,12 +1,15 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -43,6 +46,7 @@ import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RotateRight
+import androidx.compose.material.icons.rounded.ScreenRotation
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -66,8 +70,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -75,11 +81,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.CaptionAnimation
 import com.example.data.model.CaptionAnimationDirection
+import com.example.data.model.CaptionKeyframe
 import com.example.data.model.CaptionLanguage
 import com.example.data.model.CaptionPacing
 import com.example.data.model.CaptionPosition
 import com.example.data.model.CustomFont
 import com.example.data.model.CustomSwatch
+import com.example.data.model.EasingCurve
 import com.example.data.model.EditorMode
 import com.example.data.model.ExportFormat
 import com.example.data.model.Project
@@ -160,7 +168,7 @@ fun EditorScreen(
     onUpdateSegmentTiming: (String, Long, Long) -> Unit,
     onMoveSegment: (String, Long) -> Unit,
     onUpdateSegmentText: (String, String) -> Unit,
-    onCutSegment: (String, Long) -> Unit = { _, _ -> },
+    onCutSegment: (String, Long) -> String? = { _, _ -> null },
     onDeleteSegment: (String) -> Unit,
     onAddManualWord: (String) -> Unit,
     onApplyStyleToSelected: ((Style) -> Style) -> Unit,
@@ -175,6 +183,12 @@ fun EditorScreen(
     onToggleRotationLock: () -> Unit,
     onResetRotation: () -> Unit,
     onApplyAnimationAll: (CaptionAnimation, Long, CaptionAnimationDirection, Float) -> Unit,
+    onUpdateEasingCurve: (EasingCurve) -> Unit = {},
+    onAddOrUpdateKeyframe: (segmentId: String, timeFraction: Float) -> String? = { _, _ -> null },
+    onUpdateKeyframe: (segmentId: String, keyframeId: String, (CaptionKeyframe) -> CaptionKeyframe) -> Unit = { _, _, _ -> },
+    onDeleteKeyframe: (segmentId: String, keyframeId: String) -> Unit = { _, _ -> },
+    onClearKeyframes: (segmentId: String) -> Unit = {},
+    onPreviewSegment: (Segment?) -> Unit = {},
     onImportSrt: () -> Unit,
     onAutoHighlight: () -> Unit,
     onRebalanceSegments: () -> Unit,
@@ -193,6 +207,12 @@ fun EditorScreen(
 ) {
     var activeTab by remember { mutableStateOf<StudioTab?>(null) }
     var previewWeight by remember { mutableFloatStateOf(0.46f) } // draggable split 0.34f..0.76f
+    var previewRotationDeg by remember { mutableFloatStateOf(0f) } // Preview-ONLY rotation (never changes export!)
+    val animatedPreviewRot by animateFloatAsState(
+        targetValue = previewRotationDeg,
+        animationSpec = tween(durationMillis = 220),
+        label = "previewWindowRotation"
+    )
     var isTimelineCollapsed by remember { mutableStateOf(false) }
     var applyStyleToSelectedOnly by remember { mutableStateOf(false) }
     var showExportSheet by remember { mutableStateOf(false) }
@@ -346,7 +366,7 @@ fun EditorScreen(
             isTimelineCollapsed -> (previewWeight + 0.14f).coerceIn(0.62f, 0.78f)
             else -> previewWeight.coerceIn(0.34f, 0.72f)
         }
-        Box(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(effectivePreviewWeight)
@@ -354,12 +374,30 @@ fun EditorScreen(
                 .padding(vertical = 4.dp),
             contentAlignment = Alignment.Center
         ) {
+            val stageW = maxWidth
+            val stageH = maxHeight
+            val isSideways = (previewRotationDeg.toInt() % 180) != 0
+            val density = LocalDensity.current
+            val baseH = stageH.coerceAtLeast(1.dp)
+            val baseW = (baseH * (9f / 16f)).coerceAtMost(stageW)
+            val fitScale = if (isSideways) {
+                val bwPx = with(density) { baseW.toPx() }.coerceAtLeast(1f)
+                val bhPx = with(density) { baseH.toPx() }.coerceAtLeast(1f)
+                val swPx = with(density) { (stageW - 16.dp).toPx() }.coerceAtLeast(1f)
+                val shPx = with(density) { (stageH - 16.dp).toPx() }.coerceAtLeast(1f)
+                minOf(swPx / bhPx, shPx / bwPx).coerceIn(0.4f, 1.3f)
+            } else 1f
+
             Box(
                 modifier = Modifier
-                    .fillMaxHeight()
-                    .aspectRatio(9f / 16f)
+                    .size(width = baseW, height = baseH)
+                    .graphicsLayer {
+                        rotationZ = animatedPreviewRot
+                        scaleX = fitScale
+                        scaleY = fitScale
+                    }
                     .background(Color.Black, RoundedCornerShape(8.dp))
-                    .border(1.dp, CapDivider, RoundedCornerShape(8.dp))
+                    .border(1.dp, if (isSideways) CapAccentCyan.copy(alpha = 0.7f) else CapDivider, RoundedCornerShape(8.dp))
             ) {
                 VideoPlayerSurface(
                     videoPath = project.videoPath,
@@ -386,8 +424,61 @@ fun EditorScreen(
                     onRotateStart = onBeginRotationDrag,
                     onRotateChange = onUpdateGlobalRotation,
                     onToggleRotationLock = onToggleRotationLock,
+                    previewRotationDeg = previewRotationDeg,
                     modifier = Modifier.fillMaxSize()
                 )
+            }
+
+            // Preview-only Rotate View button (top-right) — export ALWAYS preserves original video orientation!
+            if (!isFullscreen) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(8.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(if (previewRotationDeg != 0f) CapActiveSegment else Color.Black.copy(alpha = 0.65f))
+                        .border(
+                            1.dp,
+                            if (previewRotationDeg != 0f) CapAccentCyan else CapDivider,
+                            RoundedCornerShape(50)
+                        )
+                        .clickable {
+                            previewRotationDeg = (previewRotationDeg + 90f) % 360f
+                        }
+                        .padding(horizontal = 9.dp, vertical = 5.dp)
+                        .testTag("rotate_preview_window_button"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ScreenRotation,
+                        contentDescription = "Rotate preview window only",
+                        tint = if (previewRotationDeg != 0f) CapAccentCyan else CapTextPrimary,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = if (previewRotationDeg != 0f) "View ${previewRotationDeg.toInt()}°" else "Rotate View",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (previewRotationDeg != 0f) CapAccentCyan else CapTextPrimary
+                    )
+                }
+
+                if (previewRotationDeg != 0f) {
+                    Text(
+                        text = "Preview only • Export stays original",
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = CapAccentCyan,
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(8.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Color.Black.copy(alpha = 0.72f))
+                            .border(0.5.dp, CapAccentCyan.copy(alpha = 0.45f), RoundedCornerShape(6.dp))
+                            .padding(horizontal = 7.dp, vertical = 4.dp)
+                    )
+                }
             }
 
             // Quick Center-Text badge only when a caption is visible under the playhead
@@ -549,6 +640,8 @@ fun EditorScreen(
                 onMoveSegment = onMoveSegment,
                 onCutSegment = onCutSegment,
                 onDeleteSegment = onDeleteSegment,
+                onEditSegment = { editingSegmentDialog = it },
+                onAdjustSegmentTiming = { timingSegmentDialog = it },
                 onClearSelection = onClearSelection
             )
         }
@@ -738,13 +831,20 @@ fun EditorScreen(
                         currentDirection = project.globalStyle.animationDirection,
                         durationMs = project.globalStyle.animationDurationMs,
                         speedMultiplier = project.globalStyle.animationSpeed,
+                        currentEasingCurve = project.globalStyle.easingCurve,
+                        activeSegment = selectedSegment,
+                        playbackMs = playbackMs,
                         onSelectAnimation = { anim, dur, dir, spd ->
                             onApplyAnimationAll(anim, dur, dir, spd)
                         },
+                        onUpdateEasingCurve = onUpdateEasingCurve,
+                        onSeekTo = onSeekTo,
+                        onAddOrUpdateKeyframe = onAddOrUpdateKeyframe,
+                        onUpdateKeyframe = onUpdateKeyframe,
+                        onDeleteKeyframe = onDeleteKeyframe,
+                        onClearKeyframes = onClearKeyframes,
                         onPreviewAnimation = {
-                            val start = selectedSegment?.start ?: project.segments.firstOrNull()?.start ?: 0L
-                            onSeekTo(start)
-                            onSetPlaying(true)
+                            onPreviewSegment(selectedSegment)
                         }
                     )
 

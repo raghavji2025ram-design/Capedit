@@ -28,6 +28,7 @@ import com.example.ui.screens.ProcessingScreen
 import com.example.ui.theme.CapEditTheme
 import com.example.ui.viewmodel.AppScreen
 import com.example.ui.viewmodel.CapEditViewModel
+import com.example.ui.viewmodel.ImportLaunchMode
 import java.io.File
 
 class MainActivity : ComponentActivity() {
@@ -153,7 +154,14 @@ class MainActivity : ComponentActivity() {
                         HomeScreen(
                             projects = projects,
                             pendingImport = pendingImport,
-                            onImportVideo = {
+                            onImportAiEdit = {
+                                viewModel.setImportLaunchMode(ImportLaunchMode.AI_EDIT)
+                                videoPickerLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+                                )
+                            },
+                            onImportManualEdit = {
+                                viewModel.setImportLaunchMode(ImportLaunchMode.MANUAL_EDIT)
                                 videoPickerLauncher.launch(
                                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
                                 )
@@ -240,7 +248,27 @@ class MainActivity : ComponentActivity() {
                                 onSetGlobalRotationImmediate = viewModel::setGlobalRotationImmediate,
                                 onToggleRotationLock = viewModel::toggleGlobalRotationLock,
                                 onResetRotation = viewModel::resetGlobalRotation,
-                                onApplyAnimationAll = viewModel::applyAnimationToAllSegments,
+                                onApplyAnimationAll = { anim, dur, dir, spd ->
+                                    viewModel.applyAnimationToAllSegments(
+                                        animation = anim,
+                                        durationMs = dur,
+                                        direction = dir,
+                                        speed = spd,
+                                        autoPreview = true
+                                    )
+                                },
+                                onUpdateEasingCurve = { curve ->
+                                    viewModel.updateEasingCurve(curve, autoPreview = false)
+                                },
+                                onAddOrUpdateKeyframe = { segId, frac ->
+                                    viewModel.addOrUpdateKeyframe(segId, frac, autoPreview = false)
+                                },
+                                onUpdateKeyframe = { segId, kfId, transform ->
+                                    viewModel.updateKeyframeById(segId, kfId, transform)
+                                },
+                                onDeleteKeyframe = viewModel::deleteKeyframe,
+                                onClearKeyframes = viewModel::clearKeyframes,
+                                onPreviewSegment = viewModel::previewSegmentOnce,
                                 onImportSrt = {
                                     srtEditorPickerLauncher.launch(arrayOf("*/*"))
                                 },

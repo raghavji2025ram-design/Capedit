@@ -58,7 +58,9 @@ import androidx.compose.ui.unit.sp
 import com.example.data.model.CaptionAnimation
 import com.example.data.model.Project
 import com.example.data.model.Style
+import com.example.data.model.cubicBezierEase
 import com.example.data.model.effectiveStyleFor
+import com.example.data.model.evaluateKeyframes
 import com.example.data.model.parseHexColor
 import com.example.data.model.snapRotationAngle
 import com.example.media.FontManager
@@ -85,6 +87,7 @@ fun CaptionOverlay(
     onRotateStart: () -> Unit = {},
     onRotateChange: (Float) -> Unit = {},
     onToggleRotationLock: () -> Unit = {},
+    previewRotationDeg: Float = 0f,
     modifier: Modifier = Modifier
 ) {
     val activeSegment = project.segments.firstOrNull { playbackMs in it.start..it.end }
@@ -212,18 +215,27 @@ fun CaptionOverlay(
         val autoStaggerMs = ((activeSegment.end - activeSegment.start) /
             activeSegment.words.size.coerceAtLeast(1)).coerceIn(40L, 420L)
 
+        val segCurve = activeSegment.easingCurve
+        val kf = evaluateKeyframes(activeSegment, playbackMs, segCurve)
+        val combinedRotationDeg = boxRotationDeg + kf.rotationDeg
+        val combinedOffsetX = project.boxOffsetX + kf.offsetX
+        val combinedOffsetY = project.boxOffsetY + kf.offsetY
+
         Box(
             modifier = Modifier
                 .align(Alignment.Center)
                 .wrapContentWidth(unbounded = true)
                 .offset {
                     IntOffset(
-                        x = (project.boxOffsetX * boxW).roundToInt(),
-                        y = (project.boxOffsetY * boxH).roundToInt()
+                        x = (combinedOffsetX * boxW).roundToInt(),
+                        y = (combinedOffsetY * boxH).roundToInt()
                     )
                 }
                 .graphicsLayer {
-                    rotationZ = boxRotationDeg
+                    rotationZ = combinedRotationDeg
+                    scaleX = kf.scale
+                    scaleY = kf.scale
+                    alpha = kf.alpha
                     clip = false
                 }
         ) {
@@ -301,6 +313,10 @@ fun CaptionOverlay(
                             val wordVisible = !isPlayingSeg || wordAnim == CaptionAnimation.NONE || wElapsed >= 0L
                             val wTimeSec = (wElapsed.coerceAtLeast(0L) / 1000f) * wSpeed
 
+                            val wordCurve = if (hasCustomWordAnim) st.easingCurve else segCurve
+                            val easedP = cubicBezierEase(wp, wordCurve)
+                            val clampedEasedAlpha = easedP.coerceIn(0f, 1f)
+
                             // Base smooth rightward sweep for the "Right →" version of EVERY animation
                             val rightGlideX = if (isRightDir && wordAnim != CaptionAnimation.NONE && isPlayingSeg) {
                                 val dist = when (wordAnim) {
@@ -309,23 +325,19 @@ fun CaptionOverlay(
                                     CaptionAnimation.FLOAT_DRIFT -> 42f
                                     else -> 40f
                                 }
-                                -(1f - easeOutQuint(wp)) * dist * previewScale
+                                -(1f - easedP) * dist * previewScale
                             } else 0f
 
                             val wScale = if (!wordVisible || wordAnim == CaptionAnimation.NONE) 1f else when (wordAnim) {
-                                CaptionAnimation.POP_IN -> when {
-                                    wp < 0.58f -> 0.55f + (wp / 0.58f) * 0.55f
-                                    wp < 1f -> 1.10f - ((wp - 0.58f) / 0.42f) * 0.10f
-                                    else -> 1f
-                                }
+                                CaptionAnimation.POP_IN -> 0.55f + 0.45f * easedP
                                 CaptionAnimation.WORD_BOUNCE ->
                                     1f + 0.16f * sin(wp * PI.toFloat()).coerceAtLeast(0f)
                                 CaptionAnimation.SOFT_ZOOM ->
-                                    0.82f + 0.18f * (1f - (1f - wp).pow(4))
+                                    0.82f + 0.18f * easedP
                                 CaptionAnimation.CINEMATIC_ZOOM ->
-                                    0.88f + 0.20f * easeOutCubic(wp)
+                                    0.88f + 0.20f * easedP
                                 CaptionAnimation.BLUR_REVEAL ->
-                                    1.10f - 0.10f * easeOutCubic(wp)
+                                    1.10f - 0.10f * easedP
                                 CaptionAnimation.HEARTBEAT -> {
                                     val beat = ((wTimeSec * 1.7f) % 1f)
                                     val t1 = if (beat < 0.16f) sin((beat / 0.16f) * PI.toFloat()) else 0f
@@ -340,11 +352,11 @@ fun CaptionOverlay(
                             val wShiftX = if (!wordVisible || wordAnim == CaptionAnimation.NONE) 0f else {
                                 val ownX = when (wordAnim) {
                                     CaptionAnimation.SLIDE_LEFT ->
-                                        if (isRightDir) 0f else (1f - easeOutQuint(wp)) * 58f * previewScale
+                                        if (isRightDir) 0f else (1f - easedP) * 58f * previewScale
                                     CaptionAnimation.FLOAT_DRIFT ->
                                         if (isPlayingSeg) {
                                             val drift = sin(wTimeSec * 1.4f - wIdx * 0.45f) * 6f * previewScale
-                                            if (isRightDir) drift + 4f * previewScale * easeOutCubic(wp) else drift
+                                            if (isRightDir) drift + 4f * previewScale * easedP else drift
                                         } else 0f
                                     CaptionAnimation.GLITCH_SNAP ->
                                         if (wp < 0.48f) sin(wp * 74f) * 11f * previewScale * (1f - wp / 0.48f) else 0f
@@ -357,13 +369,13 @@ fun CaptionOverlay(
                                 CaptionAnimation.WORD_BOUNCE ->
                                     -8f * previewScale * sin(wp * PI.toFloat()).coerceAtLeast(0f)
                                 CaptionAnimation.SLIDE_UP ->
-                                    (1f - easeOutCubic(wp)) * 24f * previewScale
+                                    (1f - easedP) * 24f * previewScale
                                 CaptionAnimation.SMOOTH_RISE ->
-                                    (1f - easeOutQuint(wp)) * 28f * previewScale
+                                    (1f - easedP) * 28f * previewScale
                                 CaptionAnimation.FLOAT_DRIFT ->
                                     if (isPlayingSeg) cos(wTimeSec * 1.85f - wIdx * 0.45f) * 7f * previewScale else 0f
                                 CaptionAnimation.SPARKLE_FADE ->
-                                    (1f - easeOutCubic(wp)) * 14f * previewScale
+                                    (1f - easedP) * 14f * previewScale
                                 CaptionAnimation.WAVE ->
                                     if (isPlayingSeg) sin((wavePhase - wIdx * 0.55f).toDouble()).toFloat() * 5.2f * previewScale else 0f
                                 else -> 0f
@@ -375,13 +387,13 @@ fun CaptionOverlay(
                                 wordAnim == CaptionAnimation.POP_IN -> (wp * 3.0f).coerceIn(0f, 1f)
                                 wordAnim == CaptionAnimation.FADE ||
                                     wordAnim == CaptionAnimation.SLIDE_UP ||
-                                    wordAnim == CaptionAnimation.SLIDE_LEFT -> easeOutCubic(wp)
-                                wordAnim == CaptionAnimation.SMOOTH_RISE ||
+                                    wordAnim == CaptionAnimation.SLIDE_LEFT ||
+                                    wordAnim == CaptionAnimation.SMOOTH_RISE ||
                                     wordAnim == CaptionAnimation.SOFT_ZOOM ||
-                                    wordAnim == CaptionAnimation.CINEMATIC_ZOOM -> (1f - (1f - wp).pow(3)).coerceIn(0f, 1f)
-                                wordAnim == CaptionAnimation.BLUR_REVEAL -> easeOutCubic(wp).coerceIn(0.15f, 1f)
+                                    wordAnim == CaptionAnimation.CINEMATIC_ZOOM -> clampedEasedAlpha
+                                wordAnim == CaptionAnimation.BLUR_REVEAL -> clampedEasedAlpha.coerceIn(0.15f, 1f)
                                 wordAnim == CaptionAnimation.FLOAT_DRIFT -> (wp * 2.5f).coerceIn(0f, 1f)
-                                wordAnim == CaptionAnimation.SPARKLE_FADE -> (easeOutCubic(wp) * (0.90f + 0.10f * sin(wTimeSec * 5.2f))).coerceIn(0f, 1f)
+                                wordAnim == CaptionAnimation.SPARKLE_FADE -> (clampedEasedAlpha * (0.90f + 0.10f * sin(wTimeSec * 5.2f))).coerceIn(0f, 1f)
                                 wordAnim == CaptionAnimation.GLITCH_SNAP -> if (wp < 0.35f && sin(wp * 65f) > 0.55f) 0.52f else (wp * 3.5f).coerceIn(0f, 1f)
                                 wordAnim == CaptionAnimation.WAVE ||
                                     wordAnim == CaptionAnimation.WORD_BOUNCE ||
@@ -391,8 +403,8 @@ fun CaptionOverlay(
                             }
 
                             val wordBlur = if (!wordVisible || !isPlayingSeg) 0f else when (wordAnim) {
-                                CaptionAnimation.BLUR_REVEAL -> (1f - easeOutCubic(wp)).coerceIn(0f, 1f)
-                                CaptionAnimation.SPARKLE_FADE -> ((1f - easeOutCubic(wp)) * 0.45f).coerceIn(0f, 1f)
+                                CaptionAnimation.BLUR_REVEAL -> (1f - clampedEasedAlpha).coerceIn(0f, 1f)
+                                CaptionAnimation.SPARKLE_FADE -> ((1f - clampedEasedAlpha) * 0.45f).coerceIn(0f, 1f)
                                 else -> 0f
                             }
 

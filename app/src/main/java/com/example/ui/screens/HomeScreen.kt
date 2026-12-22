@@ -103,7 +103,8 @@ import kotlinx.coroutines.withContext
 fun HomeScreen(
     projects: List<Project>,
     pendingImport: PendingImport?,
-    onImportVideo: () -> Unit,
+    onImportAiEdit: () -> Unit,
+    onImportManualEdit: () -> Unit,
     onRecordVideo: () -> Unit,
     onOpenProject: (Project) -> Unit,
     onDeleteProject: (Project) -> Unit,
@@ -240,44 +241,75 @@ fun HomeScreen(
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Button(
-                        onClick = onImportVideo,
+                        onClick = onImportAiEdit,
                         modifier = Modifier
-                            .weight(1.35f)
-                            .height(52.dp)
-                            .testTag("import_video_button"),
+                            .weight(1f)
+                            .height(54.dp)
+                            .testTag("ai_edit_button"),
                         shape = RoundedCornerShape(14.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = CapSelectionYellow,
                             contentColor = CapBackground
+                        ),
+                        contentPadding = PaddingValues(horizontal = 10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.AutoAwesome,
+                            contentDescription = null,
+                            modifier = Modifier.size(19.dp)
                         )
+                        Spacer(Modifier.width(6.dp))
+                        Column(horizontalAlignment = Alignment.Start) {
+                            Text("AI Edit", fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1)
+                            Text("Auto captions", fontSize = 9.sp, color = CapBackground.copy(alpha = 0.78f), maxLines = 1)
+                        }
+                    }
+
+                    Button(
+                        onClick = onImportManualEdit,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(54.dp)
+                            .testTag("manual_edit_button"),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = CapActiveSegment,
+                            contentColor = CapTextPrimary
+                        ),
+                        border = BorderStroke(1.2.dp, CapAccentCyan.copy(alpha = 0.75f)),
+                        contentPadding = PaddingValues(horizontal = 10.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.VideoLibrary,
                             contentDescription = null,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text("Import video", fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                    }
-
-                    OutlinedButton(
-                        onClick = onRecordVideo,
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(52.dp)
-                            .testTag("record_video_button"),
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.dp, CapHandle)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.VideoCall,
-                            contentDescription = null,
-                            tint = CapTextPrimary,
-                            modifier = Modifier.size(21.dp)
+                            tint = CapAccentCyan,
+                            modifier = Modifier.size(19.dp)
                         )
                         Spacer(Modifier.width(6.dp))
-                        Text("Record", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = CapTextPrimary)
+                        Column(horizontalAlignment = Alignment.Start) {
+                            Text("Manual Edit", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = CapTextPrimary, maxLines = 1)
+                            Text("Blank / .SRT", fontSize = 9.sp, color = CapAccentCyan, maxLines = 1)
+                        }
                     }
+                }
+
+                OutlinedButton(
+                    onClick = onRecordVideo,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(44.dp)
+                        .testTag("record_video_button"),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, CapHandle)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.VideoCall,
+                        contentDescription = null,
+                        tint = CapTextPrimary,
+                        modifier = Modifier.size(19.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text("Record new video", fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = CapTextPrimary)
                 }
             }
 

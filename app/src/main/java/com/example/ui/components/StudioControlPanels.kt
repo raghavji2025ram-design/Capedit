@@ -41,12 +41,16 @@ import androidx.compose.material.icons.outlined.Subtitles
 import androidx.compose.material.icons.outlined.TextFields
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.rounded.AutoFixHigh
+import androidx.compose.foundation.Canvas
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Subtitles
+import androidx.compose.material.icons.rounded.Timeline
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -60,14 +64,17 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -76,8 +83,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.CaptionAnimation
+import com.example.data.model.CaptionKeyframe
 import com.example.data.model.CaptionPosition
 import com.example.data.model.CustomFont
+import com.example.data.model.EasingCurve
 import com.example.data.model.Project
 import com.example.data.model.Segment
 import com.example.data.model.Style
@@ -833,11 +842,33 @@ fun StudioMotionTab(
     currentDirection: com.example.data.model.CaptionAnimationDirection = com.example.data.model.CaptionAnimationDirection.DEFAULT,
     durationMs: Long,
     speedMultiplier: Float = 1f,
+    currentEasingCurve: EasingCurve = EasingCurve(),
+    activeSegment: Segment? = null,
+    playbackMs: Long = 0L,
     onSelectAnimation: (CaptionAnimation, Long, com.example.data.model.CaptionAnimationDirection, Float) -> Unit,
+    onUpdateEasingCurve: (EasingCurve) -> Unit = {},
+    onSeekTo: (Long) -> Unit = {},
+    onAddOrUpdateKeyframe: (segmentId: String, timeFraction: Float) -> String? = { _, _ -> null },
+    onUpdateKeyframe: (segmentId: String, keyframeId: String, (CaptionKeyframe) -> CaptionKeyframe) -> Unit = { _, _, _ -> },
+    onDeleteKeyframe: (segmentId: String, keyframeId: String) -> Unit = { _, _ -> },
+    onClearKeyframes: (segmentId: String) -> Unit = {},
     onPreviewAnimation: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val isRightMode = currentDirection == com.example.data.model.CaptionAnimationDirection.RIGHT
+    var subTab by remember { mutableIntStateOf(0) } // 0 = Motion, 1 = Graph, 2 = Keyframes
+    var selectedKfId by remember(activeSegment?.id) {
+        mutableStateOf(activeSegment?.keyframes?.firstOrNull()?.id)
+    }
+
+    LaunchedEffect(activeSegment?.keyframes) {
+        val list = activeSegment?.keyframes.orEmpty()
+        if (selectedKfId != null && list.none { it.id == selectedKfId }) {
+            selectedKfId = list.firstOrNull()?.id
+        } else if (selectedKfId == null && list.isNotEmpty()) {
+            selectedKfId = list.first().id
+        }
+    }
 
     Column(
         modifier = modifier
@@ -846,6 +877,297 @@ fun StudioMotionTab(
             .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        // ---- Top 3-Way Sub-Tab Switcher: Motion | Graph | Keyframes ----
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(CapBackground)
+                .border(1.dp, CapDivider, RoundedCornerShape(12.dp))
+                .padding(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            listOf(
+                Triple(0, "Motion", "motion_subtab_effects"),
+                Triple(1, "Graph", "motion_subtab_graph"),
+                Triple(2, "Keyframes", "motion_subtab_keyframes")
+            ).forEach { (idx, label, tag) ->
+                val selected = subTab == idx
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(if (selected) CapSelectionYellow else Color.Transparent)
+                        .clickable { subTab = idx }
+                        .padding(vertical = 8.dp)
+                        .testTag(tag),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = if (idx == 2 && (activeSegment?.keyframes?.isNotEmpty() == true)) {
+                            "$label (${activeSegment.keyframes.size})"
+                        } else label,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (selected) CapBackground else CapTextSecondary,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+
+        if (subTab == 1) {
+            // ---- MOTION GRAPH (CUBIC BEZIER) EDITOR ----
+            EasingGraphEditor(
+                curve = currentEasingCurve,
+                onCurveChange = onUpdateEasingCurve,
+                onPreviewLine = onPreviewAnimation
+            )
+            Spacer(Modifier.height(10.dp))
+            return@Column
+        }
+
+        if (subTab == 2) {
+            // ---- KEYFRAME EDITOR ----
+            val seg = activeSegment
+            if (seg == null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(CapSurfaceElevated)
+                        .border(1.dp, CapDivider, RoundedCornerShape(14.dp))
+                        .padding(20.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "Select or move the playhead onto a caption line to add keyframes.",
+                        fontSize = 12.sp,
+                        color = CapTextSecondary,
+                        textAlign = TextAlign.Center
+                    )
+                }
+                return@Column
+            }
+
+            val segSpan = (seg.end - seg.start).coerceAtLeast(1L).toFloat()
+            val playheadFrac = ((playbackMs - seg.start) / segSpan).coerceIn(0f, 1f)
+            val kfs = seg.keyframes.sortedBy { it.timeFraction }
+            val activeKf = kfs.firstOrNull { it.id == selectedKfId }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(CapSurfaceElevated)
+                    .border(1.dp, CapDivider, RoundedCornerShape(14.dp))
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = seg.words.joinToString(" ") { it.visibleText },
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = CapTextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "Playhead ${(playheadFrac * 100).toInt()}% • ${kfs.size} keyframe${if (kfs.size == 1) "" else "s"}",
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontSize = 10.sp,
+                            color = CapAccentCyan
+                        )
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(CapSelectionYellow)
+                                .clickable {
+                                    val id = onAddOrUpdateKeyframe(seg.id, playheadFrac)
+                                    if (id != null) selectedKfId = id
+                                }
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                                .testTag("add_keyframe_button"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(Icons.Rounded.Add, contentDescription = null, tint = CapBackground, modifier = Modifier.size(14.dp))
+                            Text("Add ◆", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = CapBackground)
+                        }
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(CapChip)
+                                .border(1.dp, CapAccentCyan.copy(alpha = 0.6f), RoundedCornerShape(50))
+                                .clickable(onClick = onPreviewAnimation)
+                                .padding(horizontal = 9.dp, vertical = 6.dp)
+                                .testTag("preview_keyframes_button"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = CapAccentCyan, modifier = Modifier.size(15.dp))
+                            Text("Play", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = CapAccentCyan)
+                        }
+                    }
+                }
+
+                // Visual keyframe diamond track
+                Canvas(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(34.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(CapBackground)
+                        .border(1.dp, CapDivider, RoundedCornerShape(8.dp))
+                ) {
+                    val pad = 14.dp.toPx()
+                    val trackW = (size.width - pad * 2f).coerceAtLeast(1f)
+                    val cy = size.height / 2f
+                    drawLine(
+                        color = CapDivider,
+                        start = Offset(pad, cy),
+                        end = Offset(pad + trackW, cy),
+                        strokeWidth = 3f
+                    )
+                    // Playhead marker
+                    val px = pad + trackW * playheadFrac
+                    drawLine(
+                        color = CapAccentCyan,
+                        start = Offset(px, 4.dp.toPx()),
+                        end = Offset(px, size.height - 4.dp.toPx()),
+                        strokeWidth = 2.dp.toPx()
+                    )
+                    // Diamond keyframe markers
+                    kfs.forEach { kf ->
+                        val kx = pad + trackW * kf.timeFraction.coerceIn(0f, 1f)
+                        val r = if (kf.id == selectedKfId) 8.dp.toPx() else 6.dp.toPx()
+                        val dPath = Path().apply {
+                            moveTo(kx, cy - r)
+                            lineTo(kx + r, cy)
+                            lineTo(kx, cy + r)
+                            lineTo(kx - r, cy)
+                            close()
+                        }
+                        drawPath(
+                            dPath,
+                            color = if (kf.id == selectedKfId) CapSelectionYellow else CapAccentCyan
+                        )
+                    }
+                }
+
+                if (kfs.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        kfs.forEachIndexed { idx, kf ->
+                            val isSel = kf.id == selectedKfId
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (isSel) CapActiveSegment else CapBackground)
+                                    .border(1.dp, if (isSel) CapSelectionYellow else CapDivider, RoundedCornerShape(8.dp))
+                                    .clickable {
+                                        selectedKfId = kf.id
+                                        onSeekTo(seg.start + (segSpan * kf.timeFraction).toLong())
+                                    }
+                                    .padding(horizontal = 9.dp, vertical = 5.dp)
+                            ) {
+                                Text(
+                                    text = "◆ #${idx + 1} (${(kf.timeFraction * 100).toInt()}%)",
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontSize = 10.sp,
+                                    fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (isSel) CapSelectionYellow else CapTextSecondary
+                                )
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(CapDanger.copy(alpha = 0.14f))
+                                .border(1.dp, CapDanger.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
+                                .clickable {
+                                    onClearKeyframes(seg.id)
+                                    selectedKfId = null
+                                }
+                                .padding(horizontal = 8.dp, vertical = 5.dp)
+                        ) {
+                            Text("Clear", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = CapDanger)
+                        }
+                    }
+                }
+
+                if (activeKf != null) {
+                    val kf = activeKf
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Edit keyframe (${(kf.timeFraction * 100).toInt()}%)",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = CapSelectionYellow
+                        )
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(CapDanger.copy(alpha = 0.14f))
+                                .clickable {
+                                    onDeleteKeyframe(seg.id, kf.id)
+                                }
+                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete keyframe", tint = CapDanger, modifier = Modifier.size(13.dp))
+                            Text("Delete", fontSize = 10.sp, color = CapDanger, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+
+                    KeyframeSliderRow("Move X", "${(kf.offsetX * 100).toInt()}%", kf.offsetX, -0.40f..0.40f) { v ->
+                        onUpdateKeyframe(seg.id, kf.id) { it.copy(offsetX = v) }
+                    }
+                    KeyframeSliderRow("Move Y", "${(kf.offsetY * 100).toInt()}%", kf.offsetY, -0.42f..0.42f) { v ->
+                        onUpdateKeyframe(seg.id, kf.id) { it.copy(offsetY = v) }
+                    }
+                    KeyframeSliderRow("Scale", String.format(java.util.Locale.US, "%.2fx", kf.scale), kf.scale, 0.4f..2.2f) { v ->
+                        onUpdateKeyframe(seg.id, kf.id) { it.copy(scale = v) }
+                    }
+                    KeyframeSliderRow("Rotate", "${kf.rotationDeg.toInt()}°", kf.rotationDeg, -180f..180f) { v ->
+                        onUpdateKeyframe(seg.id, kf.id) { it.copy(rotationDeg = v) }
+                    }
+                    KeyframeSliderRow("Opacity", "${(kf.alpha * 100).toInt()}%", kf.alpha, 0f..1f) { v ->
+                        onUpdateKeyframe(seg.id, kf.id) { it.copy(alpha = v) }
+                    }
+                } else {
+                    Text(
+                        text = "Tip: Move the playhead to 0%, tap Add ◆, then move to 100%, tap Add ◆ and adjust Move X/Y, Scale or Rotate!",
+                        fontSize = 11.sp,
+                        color = CapTextTimestamp,
+                        lineHeight = 15.sp
+                    )
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            return@Column
+        }
+
+        // ---- SUB-TAB 0: WORD-BY-WORD MOTION EFFECTS ----
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -854,7 +1176,7 @@ fun StudioMotionTab(
             Column {
                 Text("Word-by-word motion", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = CapTextPrimary)
                 Text(
-                    if (isRightMode) "Every animation flows smooth → right" else "Silky smooth word-by-word reveal",
+                    if (isRightMode) "Every animation flows smooth → right" else "Auto-plays line when selected",
                     fontSize = 11.sp,
                     color = if (isRightMode) CapAccentCyan else CapTextTimestamp
                 )
@@ -870,8 +1192,27 @@ fun StudioMotionTab(
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = CapBackground, modifier = Modifier.size(16.dp))
-                Text("Preview", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = CapBackground)
+                Text("Play Line", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = CapBackground)
             }
+        }
+
+        // Quick active graph pill jumping directly to Graph tab
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(CapBackground)
+                .border(1.dp, CapAccentCyan.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                .clickable { subTab = 1 }
+                .padding(horizontal = 10.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Icon(Icons.Rounded.Timeline, contentDescription = null, tint = CapAccentCyan, modifier = Modifier.size(16.dp))
+                Text("Motion Graph: ${currentEasingCurve.presetName}", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = CapTextPrimary)
+            }
+            Text("Edit curve →", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = CapAccentCyan)
         }
 
         // ---- Direction Mode Toggle: Classic | Right → (applies to every animation!) ----
@@ -1087,6 +1428,37 @@ fun StudioMotionTab(
             }
         }
         Spacer(Modifier.height(10.dp))
+    }
+}
+
+@Composable
+private fun KeyframeSliderRow(
+    label: String,
+    valueText: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    onValueChange: (Float) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(label, fontSize = 11.sp, color = CapTextSecondary)
+            Text(
+                valueText,
+                fontFamily = JetBrainsMonoFontFamily,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = CapAccentCyan
+            )
+        }
+        Slider(
+            value = value.coerceIn(range.start, range.endInclusive),
+            onValueChange = onValueChange,
+            valueRange = range,
+            colors = SliderDefaults.colors(thumbColor = CapSelectionYellow, activeTrackColor = CapSelectionYellow)
+        )
     }
 }
 

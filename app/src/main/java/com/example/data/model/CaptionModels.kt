@@ -62,11 +62,53 @@ enum class EditorMode {
 }
 
 enum class ExportFormat(val label: String, val detail: String, val extension: String) {
-    BURNED_MP4("Video with captions", "1080×1920 • 30fps MP4 with audio", "mp4"),
+    BURNED_MP4("Video with captions", "Original quality & FPS MP4 with audio", "mp4"),
     TRANSPARENT_PNG_ZIP("Transparent overlay", "1080×1920 RGBA PNG sequence (.zip)", "zip"),
     SRT("SRT subtitles", "Standard plain-text subtitle file", "srt"),
     ASS("ASS styled subtitles", "Per-word color, font & animation tags", "ass")
 }
+
+@JsonClass(generateAdapter = true)
+data class EasingCurve(
+    val x1: Float = 0.22f,
+    val y1: Float = 1.0f,
+    val x2: Float = 0.36f,
+    val y2: Float = 1.0f,
+    val presetName: String = "Smooth Out"
+)
+
+val easingPresets: List<EasingCurve> = listOf(
+    EasingCurve(0.22f, 1.00f, 0.36f, 1.00f, "Smooth Out"),
+    EasingCurve(0.16f, 1.00f, 0.30f, 1.00f, "Anime Snap"),
+    EasingCurve(0.34f, 1.45f, 0.64f, 1.00f, "Overshoot"),
+    EasingCurve(0.25f, 1.32f, 0.45f, 0.98f, "Bounce Soft"),
+    EasingCurve(0.42f, 0.00f, 0.58f, 1.00f, "Ease In-Out"),
+    EasingCurve(0.00f, 0.00f, 0.58f, 1.00f, "Ease Out"),
+    EasingCurve(0.42f, 0.00f, 1.00f, 1.00f, "Ease In"),
+    EasingCurve(0.85f, 0.00f, 0.15f, 1.00f, "Dramatic"),
+    EasingCurve(0.08f, 0.92f, 0.92f, 0.08f, "Hold Slow"),
+    EasingCurve(0.00f, 0.00f, 1.00f, 1.00f, "Linear")
+)
+
+@JsonClass(generateAdapter = true)
+data class CaptionKeyframe(
+    val id: String = UUID.randomUUID().toString(),
+    val timeFraction: Float = 0f,
+    val offsetX: Float = 0f,
+    val offsetY: Float = 0f,
+    val scale: Float = 1f,
+    val rotationDeg: Float = 0f,
+    val alpha: Float = 1f,
+    val easing: EasingCurve = EasingCurve()
+)
+
+data class KeyframeEval(
+    val offsetX: Float = 0f,
+    val offsetY: Float = 0f,
+    val scale: Float = 1f,
+    val rotationDeg: Float = 0f,
+    val alpha: Float = 1f
+)
 
 @JsonClass(generateAdapter = true)
 data class Style(
@@ -93,7 +135,8 @@ data class Style(
     val animation: CaptionAnimation? = null,
     val animationDurationMs: Long = 380L,
     val animationDirection: CaptionAnimationDirection = CaptionAnimationDirection.DEFAULT,
-    val animationSpeed: Float = 1f
+    val animationSpeed: Float = 1f,
+    val easingCurve: EasingCurve = EasingCurve()
 ) {
     val hasGradient: Boolean
         get() = !gradientStart.isNullOrBlank() && !gradientEnd.isNullOrBlank()
@@ -121,7 +164,9 @@ data class Segment(
     val animation: CaptionAnimation = CaptionAnimation.NONE,
     val animationDurationMs: Long = 320L,
     val animationDirection: CaptionAnimationDirection = CaptionAnimationDirection.DEFAULT,
-    val animationSpeed: Float = 1f
+    val animationSpeed: Float = 1f,
+    val easingCurve: EasingCurve = EasingCurve(),
+    val keyframes: List<CaptionKeyframe> = emptyList()
 )
 
 data class Project(
@@ -310,3 +355,111 @@ fun mergeStyleIntoWord(word: Word, globalStyle: Style, transform: (Style) -> Sty
         }
     )
 }
+
+/**
+ * Exact cubic Bezier easing solver matching CSS cubic-bezier(x1, y1, x2, y2).
+ * Supports overshoot (y < 0 or y > 1) for anime bounce/snap motion graphs.
+ */
+fun cubicBezierEase(rawT: Float, curve: EasingCurve): Float {
+    val x = rawT.coerceIn(0f, 1f)
+    if (x <= 0f) return 0f
+    if (x >= 1f) return 1f
+    val x1 = curve.x1.coerceIn(0f, 1f)
+    val x2 = curve.x2.coerceIn(0f, 1f)
+    val y1 = curve.y1.coerceIn(-0.6f, 1.8f)
+    val y2 = curve.y2.coerceIn(-0.6f, 1.8f)
+
+    if (kotlin.math.abs(x1 - y1) < 0.001f && kotlin.math.abs(x2 - y2) < 0.001f) {
+        return x
+    }
+
+    fun sampleX(u: Float): Float {
+        val inv = 1f - u
+        return 3f * inv * inv * u * x1 + 3f * inv * u * u * x2 + u * u * u
+    }
+
+    fun sampleDX(u: Float): Float {
+        val inv = 1f - u
+        return 3f * inv * inv * x1 + 6f * inv * u * (x2 - x1) + 3f * u * u * (1f - x2)
+    }
+
+    fun sampleY(u: Float): Float {
+        val inv = 1f - u
+        return 3f * inv * inv * u * y1 + 3f * inv * u * u * y2 + u * u * u
+    }
+
+    var u = x
+    for (i in 0 until 6) {
+        val err = sampleX(u) - x
+        val d = sampleDX(u)
+        if (kotlin.math.abs(err) < 1e-4f || kotlin.math.abs(d) < 1e-5f) break
+        u = (u - err / d).coerceIn(0f, 1f)
+    }
+
+    // Bisection fallback for extreme S-curves
+    var lo = 0f
+    var hi = 1f
+    if (kotlin.math.abs(sampleX(u) - x) > 1e-3f) {
+        u = x
+        repeat(10) {
+            val sx = sampleX(u)
+            if (sx < x) lo = u else hi = u
+            u = 0.5f * (lo + hi)
+        }
+    }
+
+    return sampleY(u).let { if (it.isFinite()) it else x }
+}
+
+fun evaluateKeyframes(
+    segment: Segment,
+    playbackMs: Long,
+    fallbackCurve: EasingCurve
+): KeyframeEval {
+    val kfs = segment.keyframes
+    if (kfs.isEmpty()) return KeyframeEval()
+    val sorted = if (kfs.size == 1) kfs else kfs.sortedBy { it.timeFraction }
+    val span = (segment.end - segment.start).coerceAtLeast(1L).toFloat()
+    val t = ((playbackMs - segment.start) / span).coerceIn(0f, 1f)
+
+    val first = sorted.first()
+    if (t <= first.timeFraction || sorted.size == 1) {
+        return KeyframeEval(
+            offsetX = first.offsetX,
+            offsetY = first.offsetY,
+            scale = first.scale.coerceIn(0.25f, 3.5f),
+            rotationDeg = first.rotationDeg,
+            alpha = first.alpha.coerceIn(0f, 1f)
+        )
+    }
+    val last = sorted.last()
+    if (t >= last.timeFraction) {
+        return KeyframeEval(
+            offsetX = last.offsetX,
+            offsetY = last.offsetY,
+            scale = last.scale.coerceIn(0.25f, 3.5f),
+            rotationDeg = last.rotationDeg,
+            alpha = last.alpha.coerceIn(0f, 1f)
+        )
+    }
+
+    var idx = 0
+    while (idx < sorted.lastIndex - 1 && t > sorted[idx + 1].timeFraction) {
+        idx++
+    }
+    val a = sorted[idx]
+    val b = sorted[idx + 1]
+    val localSpan = (b.timeFraction - a.timeFraction).coerceAtLeast(0.0001f)
+    val localT = ((t - a.timeFraction) / localSpan).coerceIn(0f, 1f)
+    val curve = if (b.easing.presetName != "Smooth Out" || b.easing != EasingCurve()) b.easing else fallbackCurve
+    val eased = cubicBezierEase(localT, curve)
+
+    return KeyframeEval(
+        offsetX = a.offsetX + (b.offsetX - a.offsetX) * eased,
+        offsetY = a.offsetY + (b.offsetY - a.offsetY) * eased,
+        scale = (a.scale + (b.scale - a.scale) * eased).coerceIn(0.25f, 3.5f),
+        rotationDeg = a.rotationDeg + (b.rotationDeg - a.rotationDeg) * eased,
+        alpha = (a.alpha + (b.alpha - a.alpha) * eased).coerceIn(0f, 1f)
+    )
+}
+

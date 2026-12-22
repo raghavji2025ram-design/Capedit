@@ -66,7 +66,8 @@ object CaptionCanvasRenderer {
         val rotRad = Math.toRadians(combinedRotDeg.toDouble())
         val maxLineWidth = (canvasWidth * segWidthFrac) * kotlin.math.abs(cos(rotRad)).toFloat() +
             (canvasHeight * segWidthFrac.coerceAtLeast(0.32f)) * kotlin.math.abs(sin(rotRad)).toFloat()
-        val spaceBase = 10f * scaleFactor
+        val spaceBase = ((6f + project.globalStyle.wordSpacing) * scaleFactor)
+            .coerceIn(-16f * scaleFactor, 48f * scaleFactor)
 
         val segElapsed = (timeMs - segment.start).coerceAtLeast(0L)
         val segAnim = if (segment.animation != CaptionAnimation.NONE) {
@@ -154,10 +155,10 @@ object CaptionCanvasRenderer {
         }
         if (currentLine.isNotEmpty()) lines.add(currentLine)
 
-        val extraLineGap = (12f * scaleFactor * segHeightScale.coerceAtLeast(0.82f))
+        val extraLineGap = ((2f + project.globalStyle.lineSpacing) * scaleFactor * segHeightScale.coerceAtLeast(0.72f))
         val lineHeights = lines.map { line ->
             val maxHeight = line.maxOf { it.descent - it.ascent }
-            maxHeight + extraLineGap
+            (maxHeight + extraLineGap).coerceAtLeast(8f * scaleFactor)
         }
         val totalHeight = lineHeights.sum()
 

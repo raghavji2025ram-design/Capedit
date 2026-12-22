@@ -299,4 +299,59 @@ class CaptionStudioFeaturesTest {
         val decodedPresets = CaptionJson.decodePresets(CaptionJson.encodePresets(listOf(preset)))
         assertEquals(CaptionAnimation.CURSIVE_WRITE, decodedPresets[0].style.animation)
     }
+
+    @Test
+    fun assParser_parsesStylesInlineTagsKaraokeAndPos() {
+        val sampleAss = """
+            [Script Info]
+            Title: Test Lyrics
+            PlayResX: 1080
+            PlayResY: 1920
+
+            [V4+ Styles]
+            Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+            Style: Default,Poppins,56,&H00FFFFFF,&H0000FFFF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,3,2,2,40,40,40,1
+
+            [Events]
+            Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+            Comment: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,Ignored comment line
+            Dialogue: 0,0:00:01.50,0:00:04.00,Default,,0,0,0,,{\pos(540,960)\frz90}{\k100\fnDancing Script\1c&H00FFD700&}Dekha {\k50\b1}ek {\k100}khwaab
+            Dialogue: 0,0:00:04.00,0:00:05.00,Default,,0,0,0,,{\p1}m 0 0 l 100 0 100 100
+        """.trimIndent()
+
+        assertTrue(com.example.media.AssParser.isAssFormat(sampleAss, "lyrics.ass"))
+        assertEquals("#FF00D7FF", com.example.media.AssParser.parseAssColorToHex("&H00FFD700&"))
+        assertEquals("#7F000000", com.example.media.AssParser.parseAssColorToHex("&H80000000"))
+        assertEquals(1500L, com.example.media.AssParser.parseAssTimeToMs("0:00:01.50"))
+
+        val result = com.example.media.AssParser.parse(sampleAss, maxDurationMs = 10_000L)
+        // Comment and drawing line must be skipped
+        assertEquals(1, result.segments.size)
+        val seg = result.segments[0]
+        assertEquals(1500L, seg.start)
+        assertEquals(4000L, seg.end)
+        assertEquals(0f, seg.boxOffsetX ?: 99f, 0.01f)
+        assertEquals(0f, seg.boxOffsetY ?: 99f, 0.01f)
+        assertEquals(3, seg.words.size)
+        assertEquals("Dekha", seg.words[0].text)
+        assertEquals("Dancing Script", seg.words[0].style?.fontFamily)
+        assertEquals("#FF00D7FF", seg.words[0].style?.textColor)
+        assertEquals(-90f, result.detectedGlobalStyle?.rotationDeg ?: 0f, 0.01f)
+        // Karaoke weighting: 100cs / 250cs = 40% of 2500ms = 1000ms
+        assertEquals(1000L, seg.words[0].end - seg.words[0].start)
+        assertEquals(500L, seg.words[1].end - seg.words[1].start)
+    }
+
+    @Test
+    fun styleSpacing_roundTripsIncludingNegativeValues() {
+        val style = Style(wordSpacing = -5.5f, lineSpacing = 12.25f)
+        val encoded = CaptionJson.encodeStyle(style)
+        val decoded = CaptionJson.decodeStyle(encoded)
+        assertEquals(-5.5f, decoded.wordSpacing, 0.001f)
+        assertEquals(12.25f, decoded.lineSpacing, 0.001f)
+
+        val legacyDecoded = CaptionJson.decodeStyle("""{"fontFamily":"Poppins","size":20}""")
+        assertEquals(0f, legacyDecoded.wordSpacing, 0.001f)
+        assertEquals(0f, legacyDecoded.lineSpacing, 0.001f)
+    }
 }

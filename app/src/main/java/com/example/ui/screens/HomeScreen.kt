@@ -272,7 +272,7 @@ fun HomeScreen(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    StudioCapabilityChip(Icons.Outlined.Subtitles, "SRT Import", CapAccentCyan)
+                    StudioCapabilityChip(Icons.Outlined.Subtitles, "SRT & ASS", CapAccentCyan)
                     StudioCapabilityChip(Icons.Outlined.AutoAwesome, "Glow & Motion", CapSelectionYellow)
                     StudioCapabilityChip(Icons.Rounded.RotateRight, "Rotate + Lock", CapTextSecondary)
                 }
@@ -329,7 +329,7 @@ fun HomeScreen(
                         Spacer(Modifier.width(6.dp))
                         Column(horizontalAlignment = Alignment.Start) {
                             Text("Manual Edit", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = CapTextPrimary, maxLines = 1)
-                            Text("Blank / .SRT", fontSize = 9.sp, color = CapAccentCyan, maxLines = 1)
+                            Text("Blank / .SRT / .ASS", fontSize = 9.sp, color = CapAccentCyan, maxLines = 1)
                         }
                     }
                 }
@@ -695,47 +695,91 @@ fun ProjectImportSheet(
                 }
             }
 
-            // ---- OPTION 1: Offline .SRT Subtitle Import ----
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(CapAccentCyan.copy(alpha = 0.14f))
-                    .border(1.5.dp, CapAccentCyan.copy(alpha = 0.7f), RoundedCornerShape(16.dp))
-                    .clickable(onClick = onPickSrt)
-                    .padding(horizontal = 16.dp, vertical = 14.dp)
-                    .testTag("import_srt_pending_button"),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Box(
+            // ---- OPTION 1: Offline .SRT / .ASS Subtitle Import ----
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
                     modifier = Modifier
-                        .size(40.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(CapAccentCyan),
-                    contentAlignment = Alignment.Center
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(CapAccentCyan.copy(alpha = 0.14f))
+                        .border(1.5.dp, CapAccentCyan.copy(alpha = 0.7f), RoundedCornerShape(16.dp))
+                        .clickable(onClick = onPickSrt)
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                        .testTag("import_srt_pending_button"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Icon(
-                        Icons.Outlined.Subtitles,
-                        contentDescription = null,
-                        tint = CapBackground,
-                        modifier = Modifier.size(22.dp)
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(CapAccentCyan),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Outlined.Subtitles,
+                            contentDescription = null,
+                            tint = CapBackground,
+                            modifier = Modifier.size(21.dp)
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "Import .SRT subtitle file",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp,
+                            color = CapTextPrimary
+                        )
+                        Text(
+                            "Offline • Auto-fixes overlapping timecodes",
+                            fontSize = 11.sp,
+                            color = CapTextSecondary
+                        )
+                    }
+                    Icon(Icons.Rounded.Add, contentDescription = null, tint = CapAccentCyan)
                 }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        "Import .SRT subtitle file",
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 15.sp,
-                        color = CapTextPrimary
-                    )
-                    Text(
-                        "Works 100% offline • Auto-fixes overlapping timecodes",
-                        fontSize = 11.sp,
-                        color = CapTextSecondary
-                    )
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(CapSelectionYellow.copy(alpha = 0.14f))
+                        .border(1.5.dp, CapSelectionYellow.copy(alpha = 0.7f), RoundedCornerShape(16.dp))
+                        .clickable(onClick = onPickSrt)
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                        .testTag("import_ass_pending_button"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(CapSelectionYellow),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Outlined.Subtitles,
+                            contentDescription = null,
+                            tint = CapBackground,
+                            modifier = Modifier.size(21.dp)
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "Import .ASS styled subtitles",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp,
+                            color = CapTextPrimary
+                        )
+                        Text(
+                            "Keeps fonts, colors, position, glow & karaoke timing",
+                            fontSize = 11.sp,
+                            color = CapTextSecondary
+                        )
+                    }
+                    Icon(Icons.Rounded.Add, contentDescription = null, tint = CapSelectionYellow)
                 }
-                Icon(Icons.Rounded.Add, contentDescription = null, tint = CapAccentCyan)
             }
 
             // ---- OPTION 2: AI Auto-Caption ----

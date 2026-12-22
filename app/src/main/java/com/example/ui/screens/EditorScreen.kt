@@ -848,6 +848,16 @@ fun EditorScreen(
                         onUpdateBoxSize = onUpdateSegmentBoxSize,
                         onResetBoxSize = onResetSegmentBoxSize,
                         onApplyBoxToAll = onApplyBoxPositionToAll,
+                        wordSpacing = project.globalStyle.wordSpacing,
+                        lineSpacing = project.globalStyle.lineSpacing,
+                        onUpdateSpacing = { ws, ls ->
+                            onUpdateGlobalStyle { s ->
+                                s.copy(
+                                    wordSpacing = ws ?: s.wordSpacing,
+                                    lineSpacing = ls ?: s.lineSpacing
+                                )
+                            }
+                        },
                         onOpenColorPicker = { target, st ->
                             val isSel = applyStyleToSelectedOnly && selectedWordIds.isNotEmpty()
                             activeColorPicker = ActiveColorPickerState(

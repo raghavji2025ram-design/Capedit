@@ -52,6 +52,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
@@ -259,7 +260,8 @@ fun CaptionOverlay(
         val combinedOffsetX = segOffsetX + kf.offsetX
         val combinedOffsetY = segOffsetY + kf.offsetY
         val customBoxPadY = ((segHeightScale - 1f).coerceAtLeast(0f) * 18f * previewScale).dp
-        val lineGapDp = (4f * previewScale * segHeightScale).coerceIn(2f, 36f).dp
+        val wordGapDp = ((6f + project.globalStyle.wordSpacing) * previewScale).coerceIn(-16f, 48f).dp
+        val lineGapDp = (((2f + project.globalStyle.lineSpacing) * previewScale) * segHeightScale).coerceIn(-22f, 56f).dp
         val boxMinHeightDp = if (segHeightScale > 1.02f) (34f * previewScale * segHeightScale).dp else 0.dp
 
         Box(
@@ -312,7 +314,7 @@ fun CaptionOverlay(
                 var charCursor = 0
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(
-                        (6f * previewScale).dp,
+                        wordGapDp,
                         Alignment.CenterHorizontally
                     ),
                     verticalArrangement = Arrangement.spacedBy(lineGapDp),
@@ -508,7 +510,7 @@ fun CaptionOverlay(
                         .align(Alignment.TopCenter)
                         .offset(y = (-26).dp)
                         .graphicsLayer {
-                            rotationZ = -boxRotationDeg
+                            rotationZ = -boxRotationDeg - previewRotationDeg
                         }
                         .clip(RoundedCornerShape(50))
                         .background(badgeBg)
@@ -737,17 +739,32 @@ private fun StyledCaptionWord(
             style.fontFamily.contains("Lobster", true)
     }
     val isCursiveRevealing = cursiveRevealProgress < 0.999f
-    // Keep overhang padding stable for the entire lifetime of a word so completing CURSIVE_WRITE never shifts layout
-    val overhangPadX = remember(isCursiveOrItalic, usesCursiveWrite, previewScale) {
-        (if (isCursiveOrItalic || usesCursiveWrite) 8f else 2.5f) * previewScale
+    val maskBleedX = remember(isCursiveOrItalic, previewScale) {
+        ((if (isCursiveOrItalic) 14f else 10f) * previewScale).dp
     }
-    val overhangPadY = remember(isCursiveOrItalic, usesCursiveWrite, previewScale) {
-        (if (usesCursiveWrite) 9f else if (isCursiveOrItalic) 7f else 4f) * previewScale
+    val maskBleedY = remember(isCursiveOrItalic, previewScale) {
+        ((if (isCursiveOrItalic) 14f else 11f) * previewScale).dp
     }
+    val density = LocalDensity.current
 
-    // Apply offscreen DstIn slanted pen-nib mask ONLY while actively writing so full text renders unclipped with zero overhead
+    // Apply offscreen DstIn slanted pen-nib mask ONLY while actively writing.
+    // The layout modifier expands the offscreen drawing buffer by (maskBleedX, maskBleedY)
+    // WITHOUT increasing the layout footprint reported to FlowRow, so words never get huge gaps
+    // AND tall cursive loops / ascenders / descenders / glows are NEVER clipped top or bottom!
     val revealModifier = if (isCursiveRevealing) {
+        val bleedXPx = with(density) { maskBleedX.roundToPx() }
+        val bleedYPx = with(density) { maskBleedY.roundToPx() }
         Modifier
+            .layout { measurable, constraints ->
+                val placeable = measurable.measure(
+                    constraints.copy(minWidth = 0, minHeight = 0)
+                )
+                val reportedW = (placeable.width - bleedXPx * 2).coerceAtLeast(0)
+                val reportedH = (placeable.height - bleedYPx * 2).coerceAtLeast(0)
+                layout(reportedW, reportedH) {
+                    placeable.place(-bleedXPx, -bleedYPx)
+                }
+            }
             .graphicsLayer {
                 compositingStrategy = CompositingStrategy.Offscreen
                 clip = false
@@ -771,17 +788,14 @@ private fun StyledCaptionWord(
                     blendMode = BlendMode.DstIn
                 )
             }
+            .padding(horizontal = maskBleedX, vertical = maskBleedY)
     } else Modifier
 
-    // Draw background/border behind text WITHOUT clipping so cursive overhangs, outlines & glows are never cut off
+    // Compact layout footprint so word & line spacing sliders stay exact; clip = false lets overhangs/glows render freely
     Box(
         modifier = modifier
             .then(revealModifier)
-            .graphicsLayer { clip = false }
-            .padding(
-                horizontal = (if (hasBoxBg || hasBoxBorder) 2f else overhangPadX * 0.5f).dp,
-                vertical = overhangPadY.dp
-            ),
+            .graphicsLayer { clip = false },
         contentAlignment = Alignment.Center
     ) {
         if (hasBoxBg || hasBoxBorder) {
@@ -805,8 +819,8 @@ private fun StyledCaptionWord(
             modifier = Modifier
                 .graphicsLayer { clip = false }
                 .padding(
-                    horizontal = ((if (hasBoxBg || hasBoxBorder) 6f else 0f) + overhangPadX).dp,
-                    vertical = ((if (hasBoxBg || hasBoxBorder) 3.5f else 2f) * previewScale).dp
+                    horizontal = ((if (hasBoxBg || hasBoxBorder) 5f else 0.5f) * previewScale).dp,
+                    vertical = ((if (hasBoxBg || hasBoxBorder) 2.5f else 0f) * previewScale).dp
                 ),
             contentAlignment = Alignment.Center
         ) {

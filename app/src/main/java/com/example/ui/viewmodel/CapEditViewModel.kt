@@ -3,6 +3,7 @@ package com.example.ui.viewmodel
 import android.app.Application
 import android.graphics.Bitmap
 import android.net.Uri
+import android.provider.OpenableColumns
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -30,6 +31,7 @@ import com.example.data.model.Word
 import com.example.data.model.mergeStyleIntoWord
 import com.example.data.model.normalizeRotationDeg
 import com.example.data.model.sanitizeSegmentTimings
+import com.example.media.AssParser
 import com.example.media.AudioChunk
 import com.example.media.AudioExtractor
 import com.example.media.CaptionExporter
@@ -216,7 +218,7 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
                     )
                     repository.saveProject(starterProject)
                     openProject(starterProject)
-                    _toastMessage.value = "Manual editor ready — tap Captions or import .SRT"
+                    _toastMessage.value = "Manual editor ready — tap Captions or import .SRT / .ASS"
                 } else {
                     _pendingImport.value = PendingImport(metadata = meta)
                 }
@@ -260,16 +262,73 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    private fun readDisplayName(uri: Uri): String? {
+        return runCatching {
+            context.contentResolver.query(
+                uri,
+                arrayOf(OpenableColumns.DISPLAY_NAME),
+                null,
+                null,
+                null
+            )?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+        }.getOrNull()
+    }
+
+    private data class ParsedSubtitleBundle(
+        val segments: List<Segment>,
+        val repairedCount: Int,
+        val isAss: Boolean,
+        val stylesImported: Int = 0,
+        val detectedGlobalStyle: Style? = null
+    )
+
+    private fun parseSubtitleUri(
+        uri: Uri,
+        maxDurationMs: Long,
+        baseStyle: Style,
+        defaultAnimation: CaptionAnimation
+    ): ParsedSubtitleBundle {
+        val fileName = readDisplayName(uri)
+        val raw = context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use {
+            it.readText()
+        } ?: error("Could not read subtitle file.")
+
+        return if (AssParser.isAssFormat(raw, fileName)) {
+            val ass = AssParser.parse(
+                rawContent = raw,
+                maxDurationMs = maxDurationMs,
+                baseStyle = baseStyle,
+                defaultAnimation = defaultAnimation
+            )
+            ParsedSubtitleBundle(
+                segments = ass.segments,
+                repairedCount = ass.repairedCount,
+                isAss = true,
+                stylesImported = ass.stylesImported,
+                detectedGlobalStyle = ass.detectedGlobalStyle
+            )
+        } else {
+            val srt = SrtParser.parse(
+                rawContent = raw,
+                maxDurationMs = maxDurationMs,
+                baseStyle = baseStyle,
+                defaultAnimation = defaultAnimation
+            )
+            ParsedSubtitleBundle(
+                segments = srt.segments,
+                repairedCount = srt.repairedCount,
+                isAss = false
+            )
+        }
+    }
+
     fun importSrtForPendingImport(uri: Uri) {
         val pending = _pendingImport.value ?: return
         viewModelScope.launch {
             val res = withContext(Dispatchers.IO) {
                 runCatching {
-                    val raw = context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use {
-                        it.readText()
-                    } ?: error("Could not read SRT file.")
-                    SrtParser.parse(
-                        rawContent = raw,
+                    parseSubtitleUri(
+                        uri = uri,
                         maxDurationMs = pending.metadata.durationMs,
                         baseStyle = Style(),
                         defaultAnimation = CaptionAnimation.SMOOTH_RISE
@@ -278,24 +337,29 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
             }
             res.onSuccess { parsed ->
                 if (parsed.segments.isEmpty()) {
-                    _toastMessage.value = "No valid caption cues found in this SRT file."
+                    val label = if (parsed.isAss) "ASS" else "SRT"
+                    _toastMessage.value = "No valid caption cues found in this $label file."
                     return@onSuccess
                 }
                 _pendingImport.value = null
+                val globalStyle = parsed.detectedGlobalStyle
+                    ?: Style(animation = CaptionAnimation.SMOOTH_RISE, animationDurationMs = 380L)
                 val newProject = Project(
                     title = pending.metadata.title,
                     videoPath = pending.metadata.localFile.absolutePath,
                     durationMs = pending.metadata.durationMs,
                     language = pending.options.language,
-                    globalStyle = Style(animation = CaptionAnimation.SMOOTH_RISE, animationDurationMs = 380L),
+                    globalStyle = globalStyle,
                     segments = parsed.segments
                 )
                 repository.saveProject(newProject)
                 openProject(newProject)
+                val label = if (parsed.isAss) "ASS" else "SRT"
+                val styleNote = if (parsed.isAss && parsed.stylesImported > 0) " • styles applied" else ""
                 val fixNote = if (parsed.repairedCount > 0) " (${parsed.repairedCount} timecodes fixed)" else ""
-                _toastMessage.value = "Imported ${parsed.segments.size} captions$fixNote"
+                _toastMessage.value = "Imported ${parsed.segments.size} $label cues$styleNote$fixNote"
             }.onFailure { err ->
-                _toastMessage.value = err.localizedMessage ?: "Failed to import SRT file."
+                _toastMessage.value = err.localizedMessage ?: "Failed to import subtitle file."
             }
         }
     }
@@ -305,11 +369,8 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             val res = withContext(Dispatchers.IO) {
                 runCatching {
-                    val raw = context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use {
-                        it.readText()
-                    } ?: error("Could not read SRT file.")
-                    SrtParser.parse(
-                        rawContent = raw,
+                    parseSubtitleUri(
+                        uri = uri,
                         maxDurationMs = current.durationMs,
                         baseStyle = current.globalStyle,
                         defaultAnimation = current.globalStyle.animation ?: CaptionAnimation.SMOOTH_RISE
@@ -318,16 +379,29 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
             }
             res.onSuccess { parsed ->
                 if (parsed.segments.isEmpty()) {
-                    _toastMessage.value = "No valid caption cues found in this SRT file."
+                    val label = if (parsed.isAss) "ASS" else "SRT"
+                    _toastMessage.value = "No valid caption cues found in this $label file."
                     return@onSuccess
                 }
-                pushSnapshotAndApply { it.copy(segments = parsed.segments) }
+                pushSnapshotAndApply { proj ->
+                    val updatedGlobal = if (parsed.isAss && parsed.detectedGlobalStyle != null) {
+                        proj.globalStyle.copy(
+                            rotationDeg = parsed.detectedGlobalStyle.rotationDeg
+                        )
+                    } else proj.globalStyle
+                    proj.copy(
+                        globalStyle = updatedGlobal,
+                        segments = parsed.segments
+                    )
+                }
                 _selectedWordIds.value = emptySet()
                 seekTo(parsed.segments.first().start)
+                val label = if (parsed.isAss) "ASS" else "SRT"
+                val styleNote = if (parsed.isAss && parsed.stylesImported > 0) " • styles applied" else ""
                 val fixNote = if (parsed.repairedCount > 0) " (${parsed.repairedCount} timecodes fixed)" else ""
-                _toastMessage.value = "Imported ${parsed.segments.size} SRT cues$fixNote"
+                _toastMessage.value = "Imported ${parsed.segments.size} $label cues$styleNote$fixNote"
             }.onFailure { err ->
-                _toastMessage.value = err.localizedMessage ?: "Failed to import SRT file."
+                _toastMessage.value = err.localizedMessage ?: "Failed to import subtitle file."
             }
         }
     }

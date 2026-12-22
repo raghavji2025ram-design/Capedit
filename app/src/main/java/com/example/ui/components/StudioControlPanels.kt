@@ -165,6 +165,7 @@ fun StudioCaptionsTab(
             QuickStudioPill(Icons.Outlined.Add, "Add cue", CapSelectionYellow, onAddSegment, "add_cue_button")
             QuickStudioPill(Icons.Rounded.AutoFixHigh, "Highlight", CapAccentCyan, onOpenHighlightTab, "open_highlight_tab_button")
             QuickStudioPill(Icons.Outlined.Subtitles, "Import SRT", CapAccentCyan, onImportSrt, "import_srt_editor_button")
+            QuickStudioPill(Icons.Outlined.Subtitles, "Import ASS", CapSelectionYellow, onImportSrt, "import_ass_editor_button")
             QuickStudioPill(Icons.Outlined.Schedule, "Fix timing", CapTextPrimary, onFixTimecodes, "fix_timing_button")
             QuickStudioPill(Icons.Outlined.AutoAwesome, "Auto AI", CapTextPrimary, onOpenRetranscribe, "retranscribe_button")
             if (project.segments.isNotEmpty()) {
@@ -187,19 +188,35 @@ fun StudioCaptionsTab(
                     Icon(Icons.Rounded.Subtitles, contentDescription = null, tint = CapAccentCyan, modifier = Modifier.size(34.dp))
                     Text("No captions on timeline", color = CapTextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
                     Text(
-                        "Import an .srt file offline, tap Add cue at ${formatTimestampDetailed(playbackMs)}, or run Auto AI.",
+                        "Import an .srt or .ass subtitle file offline, tap Add cue at ${formatTimestampDetailed(playbackMs)}, or run Auto AI.",
                         color = CapTextSecondary,
                         fontSize = 12.sp,
                         textAlign = TextAlign.Center
                     )
-                    Button(
-                        onClick = onImportSrt,
-                        colors = ButtonDefaults.buttonColors(containerColor = CapAccentCyan, contentColor = CapBackground),
-                        shape = RoundedCornerShape(12.dp)
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Outlined.Subtitles, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Import .SRT file", fontWeight = FontWeight.Bold)
+                        Button(
+                            onClick = onImportSrt,
+                            colors = ButtonDefaults.buttonColors(containerColor = CapAccentCyan, contentColor = CapBackground),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.testTag("empty_import_srt_button")
+                        ) {
+                            Icon(Icons.Outlined.Subtitles, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text("Import .SRT", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        }
+                        Button(
+                            onClick = onImportSrt,
+                            colors = ButtonDefaults.buttonColors(containerColor = CapSelectionYellow, contentColor = CapBackground),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.testTag("empty_import_ass_button")
+                        ) {
+                            Icon(Icons.Outlined.Subtitles, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text("Import .ASS", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        }
                     }
                 }
             }
@@ -393,6 +410,16 @@ fun StudioStyleTab(
     onUpdateBoxSize: (segmentId: String, widthFraction: Float?, heightScale: Float?) -> Unit = { _, _, _ -> },
     onResetBoxSize: (segmentId: String) -> Unit = {},
     onApplyBoxToAll: (segmentId: String) -> Unit = {},
+    wordSpacing: Float = style.wordSpacing,
+    lineSpacing: Float = style.lineSpacing,
+    onUpdateSpacing: (wordSpacing: Float?, lineSpacing: Float?) -> Unit = { ws, ls ->
+        onUpdateStyle { s ->
+            s.copy(
+                wordSpacing = ws ?: s.wordSpacing,
+                lineSpacing = ls ?: s.lineSpacing
+            )
+        }
+    },
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -500,6 +527,90 @@ fun StudioStyleTab(
                 StyleToggleButton(Icons.Outlined.FormatItalic, "Italic", style.italic) { onUpdateStyle { it.copy(italic = !it.italic) } }
                 StyleToggleButton(Icons.Outlined.FormatUnderlined, "Underline", style.underline) { onUpdateStyle { it.copy(underline = !it.underline) } }
             }
+        }
+
+        // ---- 2b. Word & Line Spacing ----
+        val spacingActive = kotlin.math.abs(wordSpacing) > 0.2f || kotlin.math.abs(lineSpacing) > 0.2f
+        StyleEffectCard(
+            title = "Text spacing",
+            statusText = "${if (wordSpacing >= 0f) "+" else ""}${wordSpacing.roundToInt()} / ${if (lineSpacing >= 0f) "+" else ""}${lineSpacing.roundToInt()}",
+            accentActive = spacingActive
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                EffectPresetChip(
+                    label = "Tight",
+                    selected = kotlin.math.abs(wordSpacing + 4f) < 1f && kotlin.math.abs(lineSpacing + 4f) < 1f,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    onUpdateSpacing(-4f, -4f)
+                }
+                EffectPresetChip(
+                    label = "Normal",
+                    selected = kotlin.math.abs(wordSpacing) < 0.6f && kotlin.math.abs(lineSpacing) < 0.6f,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    onUpdateSpacing(0f, 0f)
+                }
+                EffectPresetChip(
+                    label = "Airy",
+                    selected = kotlin.math.abs(wordSpacing - 6f) < 1f && kotlin.math.abs(lineSpacing - 6f) < 1f,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    onUpdateSpacing(6f, 6f)
+                }
+                EffectPresetChip(
+                    label = "Wide",
+                    selected = kotlin.math.abs(wordSpacing - 14f) < 1f && kotlin.math.abs(lineSpacing - 12f) < 1f,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    onUpdateSpacing(14f, 12f)
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Word gap (left ↔ right)", fontSize = 11.sp, color = CapTextSecondary)
+                Text(
+                    text = "${if (wordSpacing >= 0f) "+" else ""}${wordSpacing.roundToInt()}dp",
+                    fontFamily = JetBrainsMonoFontFamily,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = CapAccentCyan
+                )
+            }
+            Slider(
+                value = wordSpacing.coerceIn(-12f, 36f),
+                onValueChange = { ws -> onUpdateSpacing(ws, null) },
+                valueRange = -12f..36f,
+                colors = SliderDefaults.colors(thumbColor = CapAccentCyan, activeTrackColor = CapAccentCyan),
+                modifier = Modifier.testTag("style_word_spacing_slider")
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Line gap (top ↕ bottom)", fontSize = 11.sp, color = CapTextSecondary)
+                Text(
+                    text = "${if (lineSpacing >= 0f) "+" else ""}${lineSpacing.roundToInt()}dp",
+                    fontFamily = JetBrainsMonoFontFamily,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = CapSelectionYellow
+                )
+            }
+            Slider(
+                value = lineSpacing.coerceIn(-14f, 40f),
+                onValueChange = { ls -> onUpdateSpacing(null, ls) },
+                valueRange = -14f..40f,
+                colors = SliderDefaults.colors(thumbColor = CapSelectionYellow, activeTrackColor = CapSelectionYellow),
+                modifier = Modifier.testTag("style_line_spacing_slider")
+            )
         }
 
         // ---- 3. Text Fill & Gradient (with None reset) ----

@@ -137,7 +137,9 @@ data class Style(
     val animationDurationMs: Long = 380L,
     val animationDirection: CaptionAnimationDirection = CaptionAnimationDirection.DEFAULT,
     val animationSpeed: Float = 1f,
-    val easingCurve: EasingCurve = EasingCurve()
+    val easingCurve: EasingCurve = EasingCurve(),
+    val wordSpacing: Float = 0f,
+    val lineSpacing: Float = 0f
 ) {
     val hasGradient: Boolean
         get() = !gradientStart.isNullOrBlank() && !gradientEnd.isNullOrBlank()

@@ -2,6 +2,7 @@ package com.example
 
 import com.example.data.model.BackupFont
 import com.example.data.model.CapEditBackup
+import com.example.data.model.CaptionAnimation
 import com.example.data.model.CaptionJson
 import com.example.data.model.CaptionLanguage
 import com.example.data.model.CustomSwatch
@@ -11,12 +12,18 @@ import com.example.data.model.Segment
 import com.example.data.model.Style
 import com.example.data.model.Word
 import com.example.data.model.collectUsedColors
+import com.example.data.model.effectiveAnimCompleteFraction
+import com.example.data.model.effectiveAnimCompleteMs
 import com.example.data.model.effectiveBoxHeightScale
 import com.example.data.model.effectiveBoxOffsetX
 import com.example.data.model.effectiveBoxOffsetY
 import com.example.data.model.effectiveBoxWidthFraction
+import com.example.data.model.isSegmentAnimSettled
+import com.example.data.model.resolveWordAnimTiming
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -185,5 +192,111 @@ class CaptionStudioFeaturesTest {
         assertEquals(2, decodedBackup.fonts.size)
         assertEquals("AQIDBA==", decodedBackup.fonts[1].base64Data)
         assertEquals(1, decodedBackup.presets.size)
+    }
+
+    @Test
+    fun animCompleteFraction_clampsComputesMsAndSettlesStaticAfterThreshold() {
+        val seg = Segment(
+            id = "s_anim",
+            start = 1000L,
+            end = 5000L,
+            words = listOf(
+                Word(id = "w1", text = "Dekha", start = 1000L, end = 2000L),
+                Word(id = "w2", text = "ek", start = 2000L, end = 3000L),
+                Word(id = "w3", text = "khwaab", start = 3000L, end = 5000L)
+            ),
+            animationCompleteFraction = 0.50f
+        )
+
+        assertEquals(0.50f, effectiveAnimCompleteFraction(seg), 0.0001f)
+        assertEquals(3000L, effectiveAnimCompleteMs(seg))
+        assertFalse(isSegmentAnimSettled(seg, 2999L))
+        assertTrue(isSegmentAnimSettled(seg, 3000L))
+        assertTrue(isSegmentAnimSettled(seg, 4500L))
+
+        // Every word's start + duration must finish on or before completeAtMs (3000ms)
+        seg.words.forEachIndexed { idx, w ->
+            val timingBefore = resolveWordAnimTiming(
+                segment = seg,
+                wordIndex = idx,
+                word = w,
+                defaultWordDurationMs = 900f,
+                hasDistinctWordTimes = true,
+                autoStaggerMs = 400L,
+                playbackMs = 2000L
+            )
+            assertFalse(timingBefore.isSettled)
+            assertTrue(timingBefore.wordStartMs >= seg.start)
+            assertEquals(3000f, timingBefore.wordStartMs + timingBefore.wordDurationMs, 2.0f)
+
+            val timingAfter = resolveWordAnimTiming(
+                segment = seg,
+                wordIndex = idx,
+                word = w,
+                defaultWordDurationMs = 900f,
+                hasDistinctWordTimes = true,
+                autoStaggerMs = 400L,
+                playbackMs = 3100L
+            )
+            assertTrue(timingAfter.isSettled)
+        }
+
+        // Clamping extreme values & null default
+        val tooSmall = seg.copy(animationCompleteFraction = 0.001f)
+        val tooLarge = seg.copy(animationCompleteFraction = 3.0f)
+        val defaultSeg = seg.copy(animationCompleteFraction = null)
+        assertEquals(0.05f, effectiveAnimCompleteFraction(tooSmall), 0.0001f)
+        assertEquals(1.0f, effectiveAnimCompleteFraction(tooLarge), 0.0001f)
+        assertEquals(1.0f, effectiveAnimCompleteFraction(defaultSeg), 0.0001f)
+        assertFalse(isSegmentAnimSettled(defaultSeg, 4999L))
+    }
+
+    @Test
+    fun animCompleteFraction_roundTripsThroughJsonAndHandlesLegacy() {
+        val seg = Segment(
+            id = "s_json",
+            start = 0L,
+            end = 2000L,
+            words = listOf(Word(id = "w1", text = "Silsile", start = 0L, end = 2000L)),
+            animationCompleteFraction = 0.35f
+        )
+        val encoded = CaptionJson.encodeSegments(listOf(seg))
+        val decoded = CaptionJson.decodeSegments(encoded)
+        assertEquals(1, decoded.size)
+        assertEquals(0.35f, decoded[0].animationCompleteFraction!!, 0.0001f)
+
+        val legacyJson = """[{"id":"old","start":0,"end":1000,"words":[{"id":"w","text":"Hue","start":0,"end":1000}]}]"""
+        val legacyDecoded = CaptionJson.decodeSegments(legacyJson)
+        assertNull(legacyDecoded[0].animationCompleteFraction)
+    }
+
+    @Test
+    fun cursiveWriteOption_roundTripsAndWorksWithAnimCompleteSlider() {
+        val seg = Segment(
+            id = "s_cursive",
+            start = 500L,
+            end = 4500L,
+            words = listOf(
+                Word(id = "w1", text = "Khwaab", start = 500L, end = 2500L),
+                Word(id = "w2", text = "silsile", start = 2500L, end = 4500L)
+            ),
+            animation = CaptionAnimation.CURSIVE_WRITE,
+            animationDurationMs = 850L,
+            animationCompleteFraction = 0.60f
+        )
+        val decoded = CaptionJson.decodeSegments(CaptionJson.encodeSegments(listOf(seg)))
+        assertEquals(1, decoded.size)
+        assertEquals(CaptionAnimation.CURSIVE_WRITE, decoded[0].animation)
+        assertEquals(2900L, effectiveAnimCompleteMs(decoded[0]))
+        assertFalse(isSegmentAnimSettled(decoded[0], 2800L))
+        assertTrue(isSegmentAnimSettled(decoded[0], 2900L))
+
+        val preset = HighlightPreset(
+            id = "p_cursive",
+            name = "Cursive Ink",
+            style = Style(fontFamily = "Dancing Script", animation = CaptionAnimation.CURSIVE_WRITE, glow = true, glowIntensity = 1.6f)
+        )
+        val decodedPresets = CaptionJson.decodePresets(CaptionJson.encodePresets(listOf(preset)))
+        assertEquals(CaptionAnimation.CURSIVE_WRITE, decodedPresets[0].style.animation)
     }
 }

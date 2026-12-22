@@ -5,6 +5,8 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
 import android.graphics.RectF
 import android.graphics.Shader
 import com.example.data.model.CaptionAnimation
@@ -12,13 +14,16 @@ import com.example.data.model.Project
 import com.example.data.model.Style
 import com.example.data.model.Word
 import com.example.data.model.cubicBezierEase
+import com.example.data.model.effectiveAnimCompleteMs
 import com.example.data.model.effectiveBoxHeightScale
 import com.example.data.model.effectiveBoxOffsetX
 import com.example.data.model.effectiveBoxOffsetY
 import com.example.data.model.effectiveBoxWidthFraction
 import com.example.data.model.effectiveStyleFor
 import com.example.data.model.evaluateKeyframes
+import com.example.data.model.isSegmentAnimSettled
 import com.example.data.model.parseHexColorInt
+import com.example.data.model.resolveWordAnimTiming
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -74,9 +79,12 @@ object CaptionCanvasRenderer {
         } else {
             project.globalStyle.animationDirection
         }
+        val hasCustomAnimEnd = segment.animationCompleteFraction != null
+        val customCompleteAtMs = if (hasCustomAnimEnd) effectiveAnimCompleteMs(segment) else segment.end
+        val isSegmentSettled = isSegmentAnimSettled(segment, timeMs)
         val segSpeed = segment.animationSpeed.coerceIn(0.25f, 4.0f)
         val segDur = (segment.animationDurationMs.coerceIn(1L, 10_000L) / segSpeed).coerceAtLeast(1f)
-        val wavePhase = (segElapsed / 260f) * segSpeed
+        val wavePhase = if (isSegmentSettled) 0f else (segElapsed / 260f) * segSpeed
 
         val hasDistinctWordTimes = segment.words.size <= 1 ||
             (segment.words.last().start - segment.words.first().start) >= 80L
@@ -91,15 +99,28 @@ object CaptionCanvasRenderer {
             paint.textSize = textSizePx
 
             var display = w.visibleText
-            if (segAnim == CaptionAnimation.TYPEWRITER) {
+            if (segAnim == CaptionAnimation.TYPEWRITER && !isSegmentSettled) {
                 val totalChars = segment.words.sumOf { it.visibleText.length }.coerceAtLeast(1)
-                val twSpan = (segment.end - segment.start).coerceAtLeast(100L).toFloat()
-                val twProg = (segElapsed / minOf(segDur, twSpan).coerceAtLeast(1f)).coerceIn(0f, 1f)
+                val twSpan = if (hasCustomAnimEnd) {
+                    (customCompleteAtMs - segment.start).coerceAtLeast(1L).toFloat()
+                } else {
+                    minOf(segDur, (segment.end - segment.start).coerceAtLeast(100L).toFloat()).coerceAtLeast(1f)
+                }
+                val twProg = (segElapsed / twSpan).coerceIn(0f, 1f)
                 val visibleChars = (twProg * totalChars).toInt()
                 val charsBefore = segment.words.take(idx).sumOf { it.visibleText.length }
                 val allowed = (visibleChars - charsBefore).coerceIn(0, display.length)
                 display = display.substring(0, allowed)
             }
+
+            val isCursive = st.italic || st.fontFamily.contains("Script", true) ||
+                st.fontFamily.contains("Cursive", true) || st.fontFamily.contains("Dancing", true) ||
+                st.fontFamily.contains("Pacifico", true) || st.fontFamily.contains("Caveat", true) ||
+                st.fontFamily.contains("Great", true) || st.fontFamily.contains("Alex", true) ||
+                st.fontFamily.contains("Satisfy", true) || st.fontFamily.contains("Lobster", true)
+            val fm = paint.fontMetrics
+            val safeAscent = if (isCursive) minOf(fm.ascent, fm.top) else minOf(fm.ascent, fm.top * 0.90f)
+            val safeDescent = if (isCursive) maxOf(fm.descent, fm.bottom) else maxOf(fm.descent, fm.bottom * 0.90f)
 
             val isActive = timeMs in w.start..w.end
             MeasuredWord(
@@ -108,8 +129,8 @@ object CaptionCanvasRenderer {
                 text = display,
                 width = if (display.isEmpty()) 0f else paint.measureText(display),
                 textSizePx = textSizePx,
-                ascent = paint.fontMetrics.ascent,
-                descent = paint.fontMetrics.descent,
+                ascent = safeAscent,
+                descent = safeDescent,
                 isActive = isActive
             )
         }.filter { it.text.isNotEmpty() }
@@ -133,7 +154,7 @@ object CaptionCanvasRenderer {
         }
         if (currentLine.isNotEmpty()) lines.add(currentLine)
 
-        val extraLineGap = 10f * scaleFactor * segHeightScale
+        val extraLineGap = (12f * scaleFactor * segHeightScale.coerceAtLeast(0.82f))
         val lineHeights = lines.map { line ->
             val maxHeight = line.maxOf { it.descent - it.ascent }
             maxHeight + extraLineGap
@@ -143,14 +164,35 @@ object CaptionCanvasRenderer {
         val centerX = canvasWidth * (0.5f + segOffsetX + kf.offsetX)
         val centerY = canvasHeight * (0.5f + segOffsetY + kf.offsetY)
 
+        // Safe top/bottom padding so animated lines, strokes, glow halos & cursive ascenders never clip off the frame
+        val maxStrokePad = measuredWords.maxOf { it.style.outlineWidth } * scaleFactor * 1.6f
+        val maxGlowPad = measuredWords.maxOf { mw ->
+            if (mw.style.glow) 10f * mw.style.glowIntensity.coerceIn(0.05f, 2.5f) * scaleFactor else 0f
+        }
+        val safeEdgePadY = (18f * scaleFactor + maxStrokePad + maxGlowPad * 0.5f).coerceAtMost(canvasHeight * 0.16f)
+        val rawTopY = centerY - totalHeight / 2f
+        val clampedTopY = rawTopY.coerceIn(
+            safeEdgePadY,
+            (canvasHeight - totalHeight - safeEdgePadY).coerceAtLeast(safeEdgePadY)
+        )
+        val pivotY = clampedTopY + totalHeight / 2f
+
+        // Reusable objects hoisted outside word loop to minimize GC pressure during video export
+        val boxPaint = paint
+        val maskPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
+        }
+        val rect = RectF()
+        val maskColors = intArrayOf(Color.WHITE, Color.TRANSPARENT)
+
         canvas.save()
         // Apply global + keyframe transform around caption box center; each word animates smoothly individually
-        canvas.translate(centerX, centerY)
+        canvas.translate(centerX, pivotY)
         canvas.rotate(combinedRotDeg)
         canvas.scale(kf.scale, kf.scale)
-        canvas.translate(-centerX, -centerY)
+        canvas.translate(-centerX, -pivotY)
 
-        var baselineCursorY = centerY - totalHeight / 2f
+        var baselineCursorY = clampedTopY
         var globalWordIdx = 0
 
         lines.forEachIndexed { lineIdx, line ->
@@ -170,23 +212,29 @@ object CaptionCanvasRenderer {
                     segDir
                 }
                 val isRightDir = wordDir == com.example.data.model.CaptionAnimationDirection.RIGHT
-                val rawWordStart = if (hasDistinctWordTimes) {
-                    mw.word.start.coerceIn(segment.start, segment.end)
-                } else {
-                    segment.start + globalWordIdx * autoStaggerMs
-                }
-                val wordElapsed = timeMs - rawWordStart
                 val hasCustomWordAnim = st.animation != null && st.animation != CaptionAnimation.NONE
                 val wSpeed = (if (hasCustomWordAnim) st.animationSpeed else segment.animationSpeed)
                     .coerceIn(0.25f, 4.0f)
                 val wordDurRaw = (if (hasCustomWordAnim) st.animationDurationMs else segment.animationDurationMs)
                     .coerceIn(1L, 10_000L).toFloat()
-                val wordDur = (wordDurRaw / wSpeed).coerceAtLeast(1f)
-                val wordVisible = wordAnim == CaptionAnimation.NONE || wordElapsed >= 0L
-                val wordProgress = if (wordAnim == CaptionAnimation.NONE) 1f else if (!wordVisible) 0f else {
+                val defaultWDur = (wordDurRaw / wSpeed).coerceAtLeast(1f)
+                val timing = resolveWordAnimTiming(
+                    segment = segment,
+                    wordIndex = globalWordIdx,
+                    word = mw.word,
+                    defaultWordDurationMs = defaultWDur,
+                    hasDistinctWordTimes = hasDistinctWordTimes,
+                    autoStaggerMs = autoStaggerMs,
+                    playbackMs = timeMs
+                )
+                val wordSettled = timing.isSettled
+                val wordElapsed = timeMs - timing.wordStartMs
+                val wordDur = timing.wordDurationMs
+                val wordVisible = wordSettled || wordAnim == CaptionAnimation.NONE || wordElapsed >= 0L
+                val wordProgress = if (wordSettled || wordAnim == CaptionAnimation.NONE) 1f else if (!wordVisible) 0f else {
                     (wordElapsed.toFloat() / wordDur).let { if (it.isNaN()) 1f else it.coerceIn(0f, 1f) }
                 }
-                val wordTimeSec = (wordElapsed.coerceAtLeast(0L) / 1000f) * wSpeed
+                val wordTimeSec = if (wordSettled) 0f else (wordElapsed.coerceAtLeast(0L) / 1000f) * wSpeed
 
                 if (!wordVisible) {
                     globalWordIdx++
@@ -195,10 +243,10 @@ object CaptionCanvasRenderer {
                 }
 
                 val wordCurve = if (hasCustomWordAnim) st.easingCurve else segCurve
-                val easedP = cubicBezierEase(wordProgress, wordCurve)
+                val easedP = if (wordSettled) 1f else cubicBezierEase(wordProgress, wordCurve)
                 val clampedEasedAlpha = easedP.coerceIn(0f, 1f)
 
-                val rightGlideX = if (isRightDir && wordAnim != CaptionAnimation.NONE) {
+                val rightGlideX = if (!wordSettled && isRightDir && wordAnim != CaptionAnimation.NONE) {
                     val dist = when (wordAnim) {
                         CaptionAnimation.SLIDE_LEFT -> 74f
                         CaptionAnimation.SMOOTH_RISE, CaptionAnimation.SLIDE_UP -> 50f
@@ -208,7 +256,7 @@ object CaptionCanvasRenderer {
                     -(1f - easedP) * dist * scaleFactor
                 } else 0f
 
-                val wScale = when (wordAnim) {
+                val wScale = if (wordSettled) 1f else when (wordAnim) {
                     CaptionAnimation.POP_IN -> 0.55f + 0.45f * easedP
                     CaptionAnimation.WORD_BOUNCE -> 1f + 0.16f * sin(wordProgress * PI.toFloat()).coerceAtLeast(0f)
                     CaptionAnimation.SOFT_ZOOM -> 0.82f + 0.18f * easedP
@@ -225,7 +273,7 @@ object CaptionCanvasRenderer {
                     else -> 1f
                 }
 
-                val wOffsetX = (when (wordAnim) {
+                val wOffsetX = if (wordSettled) 0f else (when (wordAnim) {
                     CaptionAnimation.SLIDE_LEFT -> if (isRightDir) 0f else (1f - easedP) * 66f * scaleFactor
                     CaptionAnimation.FLOAT_DRIFT -> {
                         val drift = sin(wordTimeSec * 1.4f - globalWordIdx * 0.45f) * 7f * scaleFactor
@@ -236,7 +284,7 @@ object CaptionCanvasRenderer {
                     else -> 0f
                 }) + rightGlideX
 
-                val wOffsetY = when (wordAnim) {
+                val wOffsetY = if (wordSettled) 0f else when (wordAnim) {
                     CaptionAnimation.WORD_BOUNCE -> -8f * scaleFactor * sin(wordProgress * PI.toFloat()).coerceAtLeast(0f)
                     CaptionAnimation.SLIDE_UP -> (1f - easedP) * 28f * scaleFactor
                     CaptionAnimation.SMOOTH_RISE -> (1f - easedP) * 32f * scaleFactor
@@ -246,8 +294,8 @@ object CaptionCanvasRenderer {
                     else -> 0f
                 }
 
-                val rawWordAlpha = when (wordAnim) {
-                    CaptionAnimation.NONE -> 1f
+                val rawWordAlpha = if (wordSettled) 1f else when (wordAnim) {
+                    CaptionAnimation.NONE, CaptionAnimation.CURSIVE_WRITE -> 1f
                     CaptionAnimation.POP_IN -> (wordProgress * 3.0f).coerceIn(0f, 1f)
                     CaptionAnimation.FADE, CaptionAnimation.SLIDE_UP, CaptionAnimation.SLIDE_LEFT,
                     CaptionAnimation.SMOOTH_RISE, CaptionAnimation.SOFT_ZOOM, CaptionAnimation.CINEMATIC_ZOOM ->
@@ -262,19 +310,26 @@ object CaptionCanvasRenderer {
                 }
                 val wordAlpha = (rawWordAlpha * kf.alpha).coerceIn(0f, 1f)
 
-                val wBlur = when (wordAnim) {
+                val wBlur = if (wordSettled) 0f else when (wordAnim) {
                     CaptionAnimation.BLUR_REVEAL -> (1f - clampedEasedAlpha).coerceIn(0f, 1f)
                     CaptionAnimation.SPARKLE_FADE -> ((1f - clampedEasedAlpha) * 0.45f).coerceIn(0f, 1f)
                     else -> 0f
                 }
 
-                val wGlowBoost = when (wordAnim) {
+                val wGlowBoost = if (wordSettled) 0f else when (wordAnim) {
                     CaptionAnimation.GLOW_PULSE -> 0.65f + 0.55f * (0.5f + 0.5f * sin(wordTimeSec * 4.2f - globalWordIdx * 0.4f))
                     CaptionAnimation.SPARKLE_FADE -> 0.35f + 0.25f * (0.5f + 0.5f * sin(wordTimeSec * 5.8f - globalWordIdx * 0.4f))
                     else -> 0f
                 }
 
                 globalWordIdx++
+
+                val isCursiveWrite = wordAnim == CaptionAnimation.CURSIVE_WRITE && !wordSettled
+                val cursiveReveal = if (isCursiveWrite) clampedEasedAlpha else 1f
+                if (isCursiveWrite && cursiveReveal <= 0.001f) {
+                    cursorX += mw.width + spaceBase
+                    continue
+                }
 
                 val wordCenterX = cursorX + wOffsetX + mw.width / 2f
                 val wordCenterY = baselineY + (mw.ascent + mw.descent) / 2f + wOffsetY
@@ -284,22 +339,35 @@ object CaptionCanvasRenderer {
                 canvas.scale(wScale, wScale)
                 canvas.translate(-wordCenterX, -wordCenterY)
 
-                val boxPaint = paint.apply {
-                    reset()
-                    isAntiAlias = true
-                }
                 val drawX = cursorX + wOffsetX
                 val drawY = baselineY + wOffsetY
                 val padX = 5f * scaleFactor
-                val padY = 3f * scaleFactor * segHeightScale.coerceIn(0.8f, 1.8f)
+                val padY = 3.5f * scaleFactor * segHeightScale.coerceIn(0.82f, 1.8f)
 
-                val rect = RectF(
+                rect.set(
                     drawX - padX,
                     drawY + mw.ascent - padY,
                     drawX + mw.width + padX,
                     drawY + mw.descent + padY
                 )
                 val radius = 7f * scaleFactor
+
+                // For active CURSIVE_WRITE reveal, isolate inside a generously padded saveLayer so tall
+                // cursive ascenders, descenders, outlines & glows are NEVER clipped top/bottom
+                val usePenMask = isCursiveWrite && cursiveReveal < 0.999f
+                val maskGlowPad = if (st.glow) 24f * st.glowIntensity.coerceIn(0.05f, 2.5f) * scaleFactor else 0f
+                val maskPadX = max(16f * scaleFactor, mw.textSizePx * 0.48f) + maskGlowPad
+                val maskPadY = max(24f * scaleFactor, mw.textSizePx * 0.85f) + maskGlowPad
+                val layerLeft = rect.left - maskPadX
+                val layerTop = rect.top - maskPadY
+                val layerRight = rect.right + maskPadX
+                val layerBottom = rect.bottom + maskPadY
+                val layerSaveCount = if (usePenMask) {
+                    canvas.saveLayer(layerLeft, layerTop, layerRight, layerBottom, null)
+                } else -1
+
+                boxPaint.reset()
+                boxPaint.isAntiAlias = true
 
                 // Background box fill
                 if (!st.boxColor.isNullOrBlank()) {
@@ -413,6 +481,26 @@ object CaptionCanvasRenderer {
                     )
                 }
                 canvas.drawText(mw.text, drawX, drawY, boxPaint)
+
+                // Apply slanted feathered DST_IN ink mask for smooth cursive pen write-on reveal
+                if (usePenMask && layerSaveCount >= 0) {
+                    val wordH = (rect.bottom - rect.top).coerceAtLeast(1f)
+                    val feather = (wordH * 0.30f).coerceIn(12f * scaleFactor, 52f * scaleFactor)
+                    val edgeX = (drawX - 8f * scaleFactor - feather) +
+                        (mw.width + 16f * scaleFactor + feather * 2f) * cursiveReveal
+                    maskPaint.shader = LinearGradient(
+                        edgeX - feather * 0.55f,
+                        rect.top,
+                        edgeX + feather * 0.55f,
+                        rect.top + wordH * 0.24f,
+                        maskColors,
+                        null,
+                        Shader.TileMode.CLAMP
+                    )
+                    canvas.drawRect(layerLeft, layerTop, layerRight, layerBottom, maskPaint)
+                    maskPaint.shader = null
+                    canvas.restoreToCount(layerSaveCount)
+                }
 
                 canvas.restore()
                 cursorX += mw.width + spaceBase

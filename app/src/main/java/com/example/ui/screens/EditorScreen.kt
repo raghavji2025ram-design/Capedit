@@ -219,6 +219,8 @@ fun EditorScreen(
     onClearBackupStatus: () -> Unit = {},
     onPrepareEyedropper: () -> Unit,
     onClearEyedropper: () -> Unit,
+    onBeginAnimCompleteEdit: () -> Unit = {},
+    onUpdateSegmentAnimComplete: (String, Float?) -> Unit = { _, _ -> },
     onStartExport: (ExportFormat) -> Unit,
     onCancelExport: () -> Unit,
     onResetExportState: () -> Unit,
@@ -427,6 +429,7 @@ fun EditorScreen(
                         rotationZ = animatedPreviewRot
                         scaleX = fitScale
                         scaleY = fitScale
+                        clip = false
                     }
                     .background(Color.Black, RoundedCornerShape(8.dp))
                     .border(1.dp, if (isSideways) CapAccentCyan.copy(alpha = 0.7f) else CapDivider, RoundedCornerShape(8.dp))
@@ -460,7 +463,9 @@ fun EditorScreen(
                     onRotateChange = onUpdateGlobalRotation,
                     onToggleRotationLock = onToggleRotationLock,
                     previewRotationDeg = previewRotationDeg,
-                    modifier = Modifier.fillMaxSize()
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { clip = false }
                 )
             }
 
@@ -679,6 +684,8 @@ fun EditorScreen(
                 onDeleteSegment = onDeleteSegment,
                 onEditSegment = { editingSegmentDialog = it },
                 onAdjustSegmentTiming = { timingSegmentDialog = it },
+                onBeginAnimCompleteEdit = onBeginAnimCompleteEdit,
+                onUpdateSegmentAnimComplete = onUpdateSegmentAnimComplete,
                 onClearSelection = onClearSelection
             )
         }

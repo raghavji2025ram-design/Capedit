@@ -73,7 +73,7 @@ fun ExportSheet(
     var selectedFormat by remember { mutableStateOf(ExportFormat.BURNED_MP4) }
 
     ModalBottomSheet(
-        onDismissRequest = { if (!exportState.isExporting) onDismiss() },
+        onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = CapSheet,
         contentColor = CapTextPrimary,
@@ -100,9 +100,7 @@ fun ExportSheet(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text("Export captions", style = MaterialTheme.typography.titleMedium)
-                IconButton(onClick = {
-                    if (exportState.isExporting) onCancelExport() else onDismiss()
-                }) {
+                IconButton(onClick = onDismiss) {
                     Icon(Icons.Rounded.Close, contentDescription = "Close export")
                 }
             }
@@ -118,7 +116,7 @@ fun ExportSheet(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Text(
-                            text = exportState.message.ifEmpty { "Rendering 1080×1920…" },
+                            text = exportState.message.ifEmpty { "Rendering video…" },
                             style = MaterialTheme.typography.bodyMedium,
                             color = CapTextPrimary
                         )
@@ -131,11 +129,31 @@ fun ExportSheet(
                             color = CapSelectionYellow,
                             trackColor = CapActiveSegment
                         )
-                        Text(
-                            text = "${(exportState.progress * 100).toInt()}%",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = CapTextSecondary
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "${(exportState.progress * 100).toInt()}%",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = CapSelectionYellow
+                            )
+                            Text(
+                                text = "Runs in background safely",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = CapTextSecondary
+                            )
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = onDismiss,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp),
+                        shape = RoundedCornerShape(50)
+                    ) {
+                        Text("Continue in background", color = CapTextPrimary)
                     }
                     OutlinedButton(
                         onClick = onCancelExport,
@@ -144,7 +162,7 @@ fun ExportSheet(
                             .height(48.dp),
                         shape = RoundedCornerShape(50)
                     ) {
-                        Text("Cancel export", color = CapTextPrimary)
+                        Text("Cancel export", color = CapDanger)
                     }
                 }
 

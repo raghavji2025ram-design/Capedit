@@ -105,6 +105,7 @@ import com.example.ui.theme.CapTextPrimary
 import com.example.ui.theme.CapTextSecondary
 import com.example.ui.theme.CapTextTimestamp
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import java.util.Locale
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.roundToInt
@@ -136,6 +137,8 @@ fun CaptionTimeline(
     onDeleteSegment: (segmentId: String) -> Unit = {},
     onEditSegment: (Segment) -> Unit = {},
     onAdjustSegmentTiming: (Segment) -> Unit = {},
+    onBeginAnimCompleteEdit: () -> Unit = {},
+    onUpdateSegmentAnimComplete: (segmentId: String, fraction: Float?) -> Unit = { _, _ -> },
     onClearSelection: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -149,11 +152,17 @@ fun CaptionTimeline(
     var draggingSegmentId by remember { mutableStateOf<String?>(null) }
     var draggingRangeLabel by remember { mutableStateOf("") }
 
+    // Inline word-animation completion slider (opened by double-tapping a caption bar)
+    var animSliderSegmentId by remember { mutableStateOf<String?>(null) }
+
     // Contextual action bar appears ONLY after user explicitly taps a caption block
     var activeActionSegmentId by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(segments) {
         if (activeActionSegmentId != null && segments.none { it.id == activeActionSegmentId }) {
             activeActionSegmentId = null
+        }
+        if (animSliderSegmentId != null && segments.none { it.id == animSliderSegmentId }) {
+            animSliderSegmentId = null
         }
     }
     val activeActionSegment = segments.firstOrNull { it.id == activeActionSegmentId }
@@ -189,6 +198,8 @@ fun CaptionTimeline(
     val latestOnUpdateTiming by rememberUpdatedState(onUpdateSegmentTiming)
     val latestOnMoveStart by rememberUpdatedState(onMoveSegmentStart)
     val latestOnMove by rememberUpdatedState(onMoveSegment)
+    val latestOnBeginAnimEdit by rememberUpdatedState(onBeginAnimCompleteEdit)
+    val latestOnUpdateAnimComplete by rememberUpdatedState(onUpdateSegmentAnimComplete)
     val latestOnClearSelection by rememberUpdatedState(onClearSelection)
 
     LaunchedEffect(isPlaying) {
@@ -485,6 +496,7 @@ fun CaptionTimeline(
                                 .background(CapChip)
                                 .clickable {
                                     activeActionSegmentId = null
+                                    animSliderSegmentId = null
                                     onClearSelection()
                                 }
                                 .testTag("timeline_close_actions_button"),
@@ -525,7 +537,8 @@ fun CaptionTimeline(
                     val pxPerMs = with(density) { pxPerSecDp.dp.toPx() } / 1000f
                     detectTapGestures { offset ->
                         coroutineScope.launch { flingAnim.stop() }
-                        if (activeActionSegmentId != null) {
+                        if (animSliderSegmentId != null || activeActionSegmentId != null) {
+                            animSliderSegmentId = null
                             activeActionSegmentId = null
                             latestOnClearSelection()
                         } else {
@@ -766,6 +779,9 @@ fun CaptionTimeline(
                 val isActionSelected = seg.id == activeActionSegmentId
                 val isSelected = isActionSelected || (activeActionSegmentId == null && seg.id == selectedSegmentId)
                 val isMoving = seg.id == draggingSegmentId
+                val isAnimSliderOpen = seg.id == animSliderSegmentId
+                val currentAnimFrac = (seg.animationCompleteFraction ?: 1.0f).coerceIn(0.05f, 1.0f)
+                val segDurSec = ((seg.end - seg.start).coerceAtLeast(1L) * currentAnimFrac) / 1000f
                 val widthDp = with(density) { drawnWidthPx.toDp() }
                 val blockText = seg.words.joinToString(" ") { it.visibleText }
 
@@ -773,10 +789,13 @@ fun CaptionTimeline(
                 var dragEndBase by remember(seg.id) { mutableLongStateOf(seg.end) }
                 var dragAccumF by remember(seg.id) { mutableFloatStateOf(0f) }
                 val latestSeg by rememberUpdatedState(seg)
+                val latestRawStartPx by rememberUpdatedState(rawStartPx)
+                val latestRawWidthPx by rememberUpdatedState(rawWidthPx)
+                val latestClampedLeftPx by rememberUpdatedState(clampedLeftPx)
 
                 Box(
                     modifier = Modifier
-                        .zIndex(if (isMoving) 10f else if (isActionSelected) 5f else if (isSelected) 3f else 1f)
+                        .zIndex(if (isAnimSliderOpen) 12f else if (isMoving) 10f else if (isActionSelected) 5f else if (isSelected) 3f else 1f)
                         .offset {
                             IntOffset(
                                 clampedLeftPx.roundToInt(),
@@ -786,12 +805,13 @@ fun CaptionTimeline(
                         .width(widthDp)
                         .height(trackHeightDp)
                         .then(
-                            if (isMoving) Modifier.shadow(8.dp, RoundedCornerShape(9.dp))
+                            if (isMoving || isAnimSliderOpen) Modifier.shadow(8.dp, RoundedCornerShape(9.dp))
                             else Modifier
                         )
                         .clip(RoundedCornerShape(9.dp))
                         .background(
                             when {
+                                isAnimSliderOpen -> Color(0xFF0A1D14)
                                 isMoving -> Color(0xFF163D2B)
                                 isActionSelected -> CapActiveSegment
                                 isCurrent -> Color(0xFF18382B)
@@ -799,84 +819,230 @@ fun CaptionTimeline(
                             }
                         )
                         .border(
-                            width = if (isMoving || isActionSelected) 2.dp else if (isSelected) 1.5.dp else 1.dp,
+                            width = if (isAnimSliderOpen || isMoving || isActionSelected) 2.dp else if (isSelected) 1.5.dp else 1.dp,
                             color = when {
+                                isAnimSliderOpen -> CapAccentCyan
                                 isMoving || isActionSelected -> CapSelectionYellow
                                 isCurrent -> CapAccentCyan
                                 else -> CapDivider
                             },
                             shape = RoundedCornerShape(9.dp)
                         )
-                        .clickable {
-                            coroutineScope.launch { flingAnim.stop() }
-                            activeActionSegmentId = seg.id
-                            onClearSelection()
-                            if (playbackMs !in seg.start..seg.end) {
-                                onSeekTo(seg.start)
+                        .pointerInput(seg.id, pxPerMs, isAnimSliderOpen) {
+                            if (!isAnimSliderOpen) {
+                                detectTapGestures(
+                                    onTap = {
+                                        coroutineScope.launch { flingAnim.stop() }
+                                        activeActionSegmentId = latestSeg.id
+                                        animSliderSegmentId = null
+                                        latestOnClearSelection()
+                                        if (latestPlaybackMs !in latestSeg.start..latestSeg.end) {
+                                            latestOnSeek(latestSeg.start)
+                                        }
+                                    },
+                                    onDoubleTap = {
+                                        coroutineScope.launch { flingAnim.stop() }
+                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        animSliderSegmentId = latestSeg.id
+                                        activeActionSegmentId = latestSeg.id
+                                        latestOnSelect(latestSeg)
+                                        if (latestPlaybackMs !in latestSeg.start..latestSeg.end) {
+                                            latestOnSeek(latestSeg.start)
+                                        }
+                                    }
+                                )
                             }
                         }
-                        .pointerInput(seg.id, pxPerMs) {
-                            detectDragGesturesAfterLongPress(
-                                onDragStart = {
-                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    dragStartBase = latestSeg.start
-                                    dragEndBase = latestSeg.end
-                                    dragAccumF = latestSeg.start.toFloat()
-                                    draggingSegmentId = latestSeg.id
-                                    activeActionSegmentId = latestSeg.id
-                                    draggingRangeLabel = "${formatTimestampDetailed(dragStartBase)} → ${formatTimestampDetailed(dragEndBase)}"
-                                    latestOnSelect(latestSeg)
-                                    latestOnMoveStart(latestSeg.id)
-                                },
-                                onDragEnd = {
-                                    draggingSegmentId = null
-                                    draggingRangeLabel = ""
-                                },
-                                onDragCancel = {
-                                    draggingSegmentId = null
-                                    draggingRangeLabel = ""
-                                },
-                                onDrag = { change, dragAmount ->
-                                    change.consume()
-                                    val duration = (dragEndBase - dragStartBase).coerceAtLeast(200L)
-                                    dragAccumF = (dragAccumF + dragAmount.x / pxPerMs.coerceAtLeast(0.001f))
-                                        .coerceIn(0f, (latestDurationMs - duration).coerceAtLeast(0L).toFloat())
-                                    val nextStart = dragAccumF.toLong()
-                                    dragStartBase = nextStart
-                                    dragEndBase = nextStart + duration
-                                    draggingRangeLabel = "${formatTimestampDetailed(dragStartBase)} → ${formatTimestampDetailed(dragEndBase)}"
-                                    latestOnMove(latestSeg.id, nextStart)
-                                }
-                            )
+                        .pointerInput(seg.id, pxPerMs, isAnimSliderOpen) {
+                            if (!isAnimSliderOpen) {
+                                detectDragGesturesAfterLongPress(
+                                    onDragStart = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        dragStartBase = latestSeg.start
+                                        dragEndBase = latestSeg.end
+                                        dragAccumF = latestSeg.start.toFloat()
+                                        draggingSegmentId = latestSeg.id
+                                        activeActionSegmentId = latestSeg.id
+                                        draggingRangeLabel = "${formatTimestampDetailed(dragStartBase)} → ${formatTimestampDetailed(dragEndBase)}"
+                                        latestOnSelect(latestSeg)
+                                        latestOnMoveStart(latestSeg.id)
+                                    },
+                                    onDragEnd = {
+                                        draggingSegmentId = null
+                                        draggingRangeLabel = ""
+                                    },
+                                    onDragCancel = {
+                                        draggingSegmentId = null
+                                        draggingRangeLabel = ""
+                                    },
+                                    onDrag = { change, dragAmount ->
+                                        change.consume()
+                                        val duration = (dragEndBase - dragStartBase).coerceAtLeast(200L)
+                                        dragAccumF = (dragAccumF + dragAmount.x / pxPerMs.coerceAtLeast(0.001f))
+                                            .coerceIn(0f, (latestDurationMs - duration).coerceAtLeast(0L).toFloat())
+                                        val nextStart = dragAccumF.toLong()
+                                        dragStartBase = nextStart
+                                        dragEndBase = nextStart + duration
+                                        draggingRangeLabel = "${formatTimestampDetailed(dragStartBase)} → ${formatTimestampDetailed(dragEndBase)}"
+                                        latestOnMove(latestSeg.id, nextStart)
+                                    }
+                                )
+                            }
                         }
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .align(Alignment.CenterStart)
-                            .padding(horizontal = if (isActionSelected) 12.dp else 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        if (isActionSelected || isMoving) {
-                            Icon(
-                                imageVector = Icons.Rounded.DragIndicator,
-                                contentDescription = "Hold and drag to move",
-                                tint = CapSelectionYellow.copy(alpha = 0.85f),
-                                modifier = Modifier.size(13.dp)
+                    if (isAnimSliderOpen) {
+                        // Double-tap inline Animation Completion Slider: words hidden, drag to set exact anim end
+                        val markerAbsPx = rawStartPx + rawWidthPx * currentAnimFrac
+                        val localFillFrac = ((markerAbsPx - clampedLeftPx) / drawnWidthPx.coerceAtLeast(1f)).coerceIn(0f, 1f)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag("anim_completion_slider_overlay")
+                                .pointerInput(seg.id, pxPerMs) {
+                                    detectTapGestures(
+                                        onTap = { offset ->
+                                            val absX = latestClampedLeftPx + offset.x
+                                            val f = ((absX - latestRawStartPx) / latestRawWidthPx.coerceAtLeast(1f)).coerceIn(0.05f, 1.0f)
+                                            latestOnBeginAnimEdit()
+                                            latestOnUpdateAnimComplete(latestSeg.id, f)
+                                        },
+                                        onDoubleTap = {
+                                            animSliderSegmentId = null
+                                        }
+                                    )
+                                }
+                                .pointerInput(seg.id, pxPerMs) {
+                                    detectHorizontalDragGestures(
+                                        onDragStart = { startOffset ->
+                                            latestOnBeginAnimEdit()
+                                            val absX = latestClampedLeftPx + startOffset.x
+                                            val f = ((absX - latestRawStartPx) / latestRawWidthPx.coerceAtLeast(1f)).coerceIn(0.05f, 1.0f)
+                                            latestOnUpdateAnimComplete(latestSeg.id, f)
+                                        },
+                                        onHorizontalDrag = { change, _ ->
+                                            change.consume()
+                                            val absX = latestClampedLeftPx + change.position.x
+                                            val f = ((absX - latestRawStartPx) / latestRawWidthPx.coerceAtLeast(1f)).coerceIn(0.05f, 1.0f)
+                                            latestOnUpdateAnimComplete(latestSeg.id, f)
+                                        }
+                                    )
+                                }
+                        ) {
+                            // Filled emerald progress track showing the active animation span
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxHeight()
+                                    .fillMaxWidth(localFillFrac)
+                                    .background(CapSelectionYellow.copy(alpha = 0.36f))
+                            )
+                            // Center subtle guide line
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.CenterStart)
+                                    .fillMaxWidth()
+                                    .height(3.dp)
+                                    .padding(horizontal = 8.dp)
+                                    .clip(RoundedCornerShape(50))
+                                    .background(CapDivider.copy(alpha = 0.65f))
+                            )
+                            // Thumb handle bar right at the chosen animation completion point
+                            val thumbOffsetPx = (drawnWidthPx * localFillFrac - with(density) { 5.dp.toPx() })
+                                .coerceIn(0f, (drawnWidthPx - with(density) { 10.dp.toPx() }).coerceAtLeast(0f))
+                            Box(
+                                modifier = Modifier
+                                    .offset { IntOffset(thumbOffsetPx.roundToInt(), 0) }
+                                    .width(10.dp)
+                                    .fillMaxHeight()
+                                    .padding(vertical = 3.dp)
+                                    .clip(RoundedCornerShape(5.dp))
+                                    .background(CapAccentCyan)
+                                    .border(1.5.dp, CapBackground, RoundedCornerShape(5.dp))
+                            )
+                            // Compact readable readout badge (shows duration, % & static hint)
+                            Text(
+                                text = "Anim ${String.format(Locale.US, "%.1f", segDurSec)}s (${(currentAnimFrac * 100f).roundToInt()}%) • then static",
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = CapTextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .align(Alignment.CenterStart)
+                                    .padding(start = 10.dp, end = 34.dp)
+                                    .clip(RoundedCornerShape(5.dp))
+                                    .background(CapBackground.copy(alpha = 0.78f))
+                                    .padding(horizontal = 5.dp, vertical = 2.dp)
+                            )
+                            // Done/close button to restore words view
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.CenterEnd)
+                                    .padding(end = 5.dp)
+                                    .size(24.dp)
+                                    .clip(CircleShape)
+                                    .background(CapSelectionYellow)
+                                    .clickable { animSliderSegmentId = null }
+                                    .testTag("anim_completion_slider_done"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Close animation slider",
+                                    tint = CapBackground,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                            }
+                        }
+                    } else {
+                        // Normal word text view
+                        if (seg.animationCompleteFraction != null) {
+                            val markerAbsPx = rawStartPx + rawWidthPx * currentAnimFrac
+                            val localX = markerAbsPx - clampedLeftPx
+                            if (localX in 2f..(drawnWidthPx - 2f)) {
+                                Canvas(modifier = Modifier.fillMaxSize()) {
+                                    drawLine(
+                                        color = CapAccentCyan,
+                                        start = Offset(localX, 0f),
+                                        end = Offset(localX, size.height),
+                                        strokeWidth = 2.dp.toPx()
+                                    )
+                                    drawCircle(
+                                        color = CapAccentCyan,
+                                        radius = 3.dp.toPx(),
+                                        center = Offset(localX, 4.dp.toPx())
+                                    )
+                                }
+                            }
+                        }
+                        Row(
+                            modifier = Modifier
+                                .align(Alignment.CenterStart)
+                                .padding(horizontal = if (isActionSelected) 12.dp else 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            if (isActionSelected || isMoving) {
+                                Icon(
+                                    imageVector = Icons.Rounded.DragIndicator,
+                                    contentDescription = "Hold and drag to move",
+                                    tint = CapSelectionYellow.copy(alpha = 0.85f),
+                                    modifier = Modifier.size(13.dp)
+                                )
+                            }
+                            Text(
+                                text = blockText,
+                                fontSize = 11.sp,
+                                fontWeight = if (isActionSelected || isCurrent || isMoving) FontWeight.SemiBold else FontWeight.Normal,
+                                color = CapTextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
-                        Text(
-                            text = blockText,
-                            fontSize = 11.sp,
-                            fontWeight = if (isActionSelected || isCurrent || isMoving) FontWeight.SemiBold else FontWeight.Normal,
-                            color = CapTextPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
                     }
 
-                    // Left & Right Trim Handles (only shown when user tapped this caption block & edge is visible)
-                    if (isActionSelected && !isMoving && showLeftEdgeHandle) {
+                    // Left & Right Trim Handles (only shown when user tapped this caption block, slider closed & edge visible)
+                    if (isActionSelected && !isMoving && !isAnimSliderOpen && showLeftEdgeHandle) {
                         Box(
                             modifier = Modifier
                                 .align(Alignment.CenterStart)
@@ -910,7 +1076,7 @@ fun CaptionTimeline(
                         }
                     }
 
-                    if (isActionSelected && !isMoving && showRightEdgeHandle) {
+                    if (isActionSelected && !isMoving && !isAnimSliderOpen && showRightEdgeHandle) {
                         Box(
                             modifier = Modifier
                                 .align(Alignment.CenterEnd)

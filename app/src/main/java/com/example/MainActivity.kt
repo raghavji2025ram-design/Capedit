@@ -3,6 +3,7 @@ package com.example
 import android.Manifest
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.OpenableColumns
 import android.widget.Toast
@@ -22,6 +23,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ai.configureAppCheck
+import com.example.data.model.ExportFormat
 import com.example.ui.screens.EditorScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.ProcessingScreen
@@ -157,6 +159,32 @@ class MainActivity : ComponentActivity() {
                 ) { uri ->
                     if (uri != null) {
                         viewModel.importBackup(uri)
+                    }
+                }
+
+                // Android 13+ notification permission for live background export progress (never blocks export)
+                var pendingExportFormat by remember { mutableStateOf<ExportFormat?>(null) }
+                val notificationPermissionLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.RequestPermission()
+                ) {
+                    val fmt = pendingExportFormat
+                    pendingExportFormat = null
+                    if (fmt != null) {
+                        viewModel.startExport(fmt)
+                    }
+                }
+
+                fun launchExportWithNotificationPrompt(format: ExportFormat) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                        ContextCompat.checkSelfPermission(
+                            this@MainActivity,
+                            Manifest.permission.POST_NOTIFICATIONS
+                        ) != PackageManager.PERMISSION_GRANTED
+                    ) {
+                        pendingExportFormat = format
+                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    } else {
+                        viewModel.startExport(format)
                     }
                 }
 
@@ -323,7 +351,9 @@ class MainActivity : ComponentActivity() {
                                 onClearBackupStatus = viewModel::clearBackupStatus,
                                 onPrepareEyedropper = viewModel::prepareEyedropperFrame,
                                 onClearEyedropper = viewModel::clearEyedropperFrame,
-                                onStartExport = viewModel::startExport,
+                                onBeginAnimCompleteEdit = viewModel::beginAnimCompleteEdit,
+                                onUpdateSegmentAnimComplete = viewModel::updateSegmentAnimCompleteFraction,
+                                onStartExport = ::launchExportWithNotificationPrompt,
                                 onCancelExport = viewModel::cancelExport,
                                 onResetExportState = viewModel::resetExportState,
                                 onShareExport = viewModel::shareExportResult,

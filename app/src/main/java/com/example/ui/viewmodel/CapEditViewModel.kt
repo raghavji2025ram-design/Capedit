@@ -33,6 +33,7 @@ import com.example.data.model.sanitizeSegmentTimings
 import com.example.media.AudioChunk
 import com.example.media.AudioExtractor
 import com.example.media.CaptionExporter
+import com.example.media.ExportForegroundService
 import com.example.media.ExportResult
 import com.example.media.FontManager
 import com.example.media.SrtParser
@@ -147,8 +148,7 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
     private val _transcriptionState = MutableStateFlow(TranscriptionUiState())
     val transcriptionState: StateFlow<TranscriptionUiState> = _transcriptionState.asStateFlow()
 
-    private val _exportState = MutableStateFlow(ExportUiState())
-    val exportState: StateFlow<ExportUiState> = _exportState.asStateFlow()
+    val exportState: StateFlow<ExportUiState> = ExportForegroundService.exportState
 
     private val _toastMessage = MutableStateFlow<String?>(null)
     val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
@@ -170,7 +170,6 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
 
     private var autosaveJob: Job? = null
     private var transcriptionJob: Job? = null
-    private var exportJob: Job? = null
     private var activeVideoMetaForRetry: VideoMetadata? = null
     private var activeExistingProjectForRetranscribe: Project? = null
     private var pendingLaunchMode: ImportLaunchMode = ImportLaunchMode.AI_EDIT
@@ -792,7 +791,8 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
                         boxOffsetX = seg.boxOffsetX,
                         boxOffsetY = seg.boxOffsetY,
                         boxWidthFraction = seg.boxWidthFraction,
-                        boxHeightScale = seg.boxHeightScale
+                        boxHeightScale = seg.boxHeightScale,
+                        animationCompleteFraction = seg.animationCompleteFraction
                     )
                 )
             }
@@ -1012,7 +1012,8 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
             boxOffsetX = target.boxOffsetX,
             boxOffsetY = target.boxOffsetY,
             boxWidthFraction = target.boxWidthFraction,
-            boxHeightScale = target.boxHeightScale
+            boxHeightScale = target.boxHeightScale,
+            animationCompleteFraction = target.animationCompleteFraction
         )
 
         pushSnapshotAndApply { project ->
@@ -1644,60 +1645,40 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
         _eyedropperFrame.value = null
     }
 
-    // ---- Export ----
+    // ---- Animation Completion Slider ----
+
+    fun beginAnimCompleteEdit() {
+        pushSnapshotOnly()
+    }
+
+    fun updateSegmentAnimCompleteFraction(segmentId: String, fraction: Float?) {
+        val current = _currentProject.value ?: return
+        val clamped = fraction?.coerceIn(0.05f, 1.0f)
+        val updated = current.copy(
+            segments = current.segments.map { seg ->
+                if (seg.id == segmentId) seg.copy(animationCompleteFraction = clamped) else seg
+            },
+            updatedAt = System.currentTimeMillis()
+        )
+        _currentProject.value = updated
+        scheduleAutosave(updated)
+    }
+
+    // ---- Export (Background Foreground Service) ----
 
     fun startExport(format: ExportFormat) {
         val project = _currentProject.value ?: return
-        exportJob?.cancel()
+        flushAutosaveImmediately()
         _isPlaying.value = false
-        _exportState.value = ExportUiState(
-            isExporting = true,
-            format = format,
-            progress = 0.02f,
-            message = "Preparing export…"
-        )
-        exportJob = viewModelScope.launch {
-            try {
-                val res = CaptionExporter.exportProject(
-                    context = context,
-                    project = project,
-                    format = format,
-                    onProgress = { p, msg ->
-                        _exportState.update { it.copy(progress = p, message = msg) }
-                    }
-                )
-                res.onSuccess { exportResult ->
-                    _exportState.update {
-                        it.copy(
-                            isExporting = false,
-                            progress = 1f,
-                            message = exportResult.galleryMessage,
-                            result = exportResult
-                        )
-                    }
-                }.onFailure { err ->
-                    _exportState.update {
-                        it.copy(
-                            isExporting = false,
-                            error = err.localizedMessage ?: "Export failed."
-                        )
-                    }
-                }
-            } catch (e: CancellationException) {
-                _exportState.value = ExportUiState()
-                throw e
-            }
-        }
+        ExportForegroundService.startExport(context, project, format)
     }
 
     fun cancelExport() {
-        exportJob?.cancel()
-        exportJob = null
-        _exportState.value = ExportUiState()
+        ExportForegroundService.cancelExport(context)
     }
 
     fun resetExportState() {
-        _exportState.value = ExportUiState()
+        ExportForegroundService.resetExportState()
     }
 
     fun shareExportResult(result: ExportResult) {

@@ -996,13 +996,66 @@ fun StudioHighlightTab(
                 }
             }
         ) {
+            val isCursivePenWord = wordAnim == CaptionAnimation.CURSIVE_WRITE
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 8.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(if (isCursivePenWord) CapActiveSegment else CapBackground)
+                    .border(
+                        width = if (isCursivePenWord) 1.5.dp else 1.dp,
+                        color = if (isCursivePenWord) CapSelectionYellow else CapDivider,
+                        shape = RoundedCornerShape(10.dp)
+                    )
+                    .clickable {
+                        onApplyStyleToSelected {
+                            it.copy(
+                                animation = if (isCursivePenWord) null else CaptionAnimation.CURSIVE_WRITE
+                            )
+                        }
+                        sampleWord?.let(onPreviewSelectedWord)
+                    }
+                    .padding(horizontal = 10.dp, vertical = 9.dp)
+                    .testTag("highlight_cursive_pen_toggle"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Cursive Pen Write-On",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (isCursivePenWord) CapSelectionYellow else CapTextPrimary
+                    )
+                    Text(
+                        text = "Separate handwriting ink reveal for selected words",
+                        fontSize = 9.sp,
+                        color = CapTextTimestamp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Text(
+                    text = if (isCursivePenWord) "ON" else "OFF",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (isCursivePenWord) CapBackground else CapTextSecondary,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(if (isCursivePenWord) CapSelectionYellow else CapSurfaceElevated)
+                        .padding(horizontal = 9.dp, vertical = 3.dp)
+                )
+            }
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
                 maxItemsInEachRow = 3
             ) {
-                CaptionAnimation.entries.filter { it != CaptionAnimation.TYPEWRITER }.forEach { anim ->
+                CaptionAnimation.entries.filter {
+                    it != CaptionAnimation.TYPEWRITER && it != CaptionAnimation.CURSIVE_WRITE
+                }.forEach { anim ->
                     val selected = wordAnim == anim
                     Box(
                         modifier = Modifier

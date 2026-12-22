@@ -41,7 +41,8 @@ enum class CaptionAnimation(val displayName: String, val subtitle: String = "") 
     GLITCH_SNAP("Glitch Cut", "Cyber flicker snap"),
     HEARTBEAT("Beat Sync", "Rhythmic beat pulse"),
     SLIDE_LEFT("Whip Slide", "Smooth side glide"),
-    SPARKLE_FADE("Dream Fade", "Ethereal lofi fade")
+    SPARKLE_FADE("Dream Fade", "Ethereal lofi fade"),
+    CURSIVE_WRITE("Cursive Pen", "Smooth ink write-on reveal")
 }
 
 enum class CaptionAnimationDirection(val displayName: String, val subtitle: String) {
@@ -170,7 +171,8 @@ data class Segment(
     val boxOffsetX: Float? = null,
     val boxOffsetY: Float? = null,
     val boxWidthFraction: Float? = null,
-    val boxHeightScale: Float? = null
+    val boxHeightScale: Float? = null,
+    val animationCompleteFraction: Float? = null
 )
 
 @JsonClass(generateAdapter = true)
@@ -209,6 +211,96 @@ fun effectiveBoxWidthFraction(segment: Segment?): Float =
 
 fun effectiveBoxHeightScale(segment: Segment?): Float =
     (segment?.boxHeightScale ?: 1.0f).coerceIn(0.6f, 2.4f)
+
+fun effectiveAnimCompleteFraction(segment: Segment): Float =
+    (segment.animationCompleteFraction ?: 1.0f).coerceIn(0.05f, 1.0f)
+
+fun effectiveAnimCompleteMs(segment: Segment): Long {
+    val span = (segment.end - segment.start).coerceAtLeast(1L)
+    val frac = effectiveAnimCompleteFraction(segment)
+    return segment.start + (span * frac).toLong().coerceAtLeast(1L)
+}
+
+fun isSegmentAnimSettled(segment: Segment, timeMs: Long): Boolean {
+    if (segment.animationCompleteFraction == null) return false
+    return timeMs >= effectiveAnimCompleteMs(segment)
+}
+
+data class WordAnimTiming(
+    val wordStartMs: Long,
+    val wordDurationMs: Float,
+    val isSettled: Boolean,
+    val completeAtMs: Long,
+    val animWindowMs: Float
+)
+
+/**
+ * Resolves start time & duration for a single word inside a segment.
+ * When [Segment.animationCompleteFraction] is set, all word animations are scaled
+ * to finish exactly at [completeAtMs], after which words stay completely static.
+ */
+fun resolveWordAnimTiming(
+    segment: Segment,
+    wordIndex: Int,
+    word: Word,
+    defaultWordDurationMs: Float,
+    hasDistinctWordTimes: Boolean,
+    autoStaggerMs: Long,
+    playbackMs: Long
+): WordAnimTiming {
+    val segStart = segment.start
+    val segEnd = segment.end.coerceAtLeast(segStart + 1L)
+    val customFrac = segment.animationCompleteFraction
+    if (customFrac == null) {
+        val rawStart = if (hasDistinctWordTimes) {
+            word.start.coerceIn(segStart, segEnd)
+        } else {
+            segStart + wordIndex * autoStaggerMs
+        }
+        return WordAnimTiming(
+            wordStartMs = rawStart,
+            wordDurationMs = defaultWordDurationMs.coerceAtLeast(1f),
+            isSettled = false,
+            completeAtMs = segEnd,
+            animWindowMs = (segEnd - segStart).coerceAtLeast(1L).toFloat()
+        )
+    }
+
+    val clampedFrac = customFrac.coerceIn(0.05f, 1.0f)
+    val segSpan = (segEnd - segStart).coerceAtLeast(1L)
+    val completeAtMs = segStart + (segSpan * clampedFrac).toLong().coerceAtLeast(1L)
+    val windowMs = (completeAtMs - segStart).coerceAtLeast(1L).toFloat()
+    val settled = playbackMs >= completeAtMs
+
+    val wordCount = segment.words.size.coerceAtLeast(1)
+    if (wordCount == 1) {
+        return WordAnimTiming(
+            wordStartMs = segStart,
+            wordDurationMs = windowMs,
+            isSettled = settled,
+            completeAtMs = completeAtMs,
+            animWindowMs = windowMs
+        )
+    }
+
+    val origMaxStartOffset = (segment.words.last().start - segStart).coerceAtLeast(1L).toFloat()
+    val rel = if (hasDistinctWordTimes) {
+        ((word.start - segStart).coerceAtLeast(0L).toFloat() / origMaxStartOffset).coerceIn(0f, 1f)
+    } else {
+        (wordIndex.toFloat() / (wordCount - 1).toFloat()).coerceIn(0f, 1f)
+    }
+    val maxStartFrac = 0.62f
+    val wStart = segStart + (rel * windowMs * maxStartFrac).toLong()
+    val wDur = (completeAtMs - wStart).coerceAtLeast(1L).toFloat()
+
+    return WordAnimTiming(
+        wordStartMs = wStart,
+        wordDurationMs = wDur,
+        isSettled = settled,
+        completeAtMs = completeAtMs,
+        animWindowMs = windowMs
+    )
+}
 
 fun collectUsedColors(
     projects: List<Project>,

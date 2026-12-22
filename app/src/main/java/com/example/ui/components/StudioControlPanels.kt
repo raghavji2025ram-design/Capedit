@@ -966,7 +966,7 @@ fun StudioMotionTab(
     modifier: Modifier = Modifier
 ) {
     val isRightMode = currentDirection == com.example.data.model.CaptionAnimationDirection.RIGHT
-    var subTab by remember { mutableIntStateOf(0) } // 0 = Motion, 1 = Graph, 2 = Keyframes
+    var subTab by remember { mutableIntStateOf(0) } // 0 = Motion, 1 = Cursive Pen, 2 = Graph, 3 = Keyframes
     var selectedKfId by remember(activeSegment?.id) {
         mutableStateOf(activeSegment?.keyframes?.firstOrNull()?.id)
     }
@@ -987,7 +987,7 @@ fun StudioMotionTab(
             .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // ---- Top 3-Way Sub-Tab Switcher: Motion | Graph | Keyframes ----
+        // ---- Top 4-Way Sub-Tab Switcher: Motion | Cursive Pen | Graph | Keyframes ----
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -995,38 +995,274 @@ fun StudioMotionTab(
                 .background(CapBackground)
                 .border(1.dp, CapDivider, RoundedCornerShape(12.dp))
                 .padding(3.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
         ) {
             listOf(
                 Triple(0, "Motion", "motion_subtab_effects"),
-                Triple(1, "Graph", "motion_subtab_graph"),
-                Triple(2, "Keyframes", "motion_subtab_keyframes")
+                Triple(1, "Cursive Pen", "motion_subtab_cursive_pen"),
+                Triple(2, "Graph", "motion_subtab_graph"),
+                Triple(3, "Keys", "motion_subtab_keyframes")
             ).forEach { (idx, label, tag) ->
                 val selected = subTab == idx
+                val isCursiveActiveBadge = idx == 1 && currentAnimation == CaptionAnimation.CURSIVE_WRITE
                 Box(
                     modifier = Modifier
-                        .weight(1f)
+                        .weight(if (idx == 1) 1.25f else 1f)
                         .clip(RoundedCornerShape(9.dp))
-                        .background(if (selected) CapSelectionYellow else Color.Transparent)
+                        .background(
+                            when {
+                                selected -> CapSelectionYellow
+                                isCursiveActiveBadge -> CapActiveSegment
+                                else -> Color.Transparent
+                            }
+                        )
                         .clickable { subTab = idx }
-                        .padding(vertical = 8.dp)
+                        .padding(vertical = 8.dp, horizontal = 2.dp)
                         .testTag(tag),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = if (idx == 2 && (activeSegment?.keyframes?.isNotEmpty() == true)) {
+                        text = if (idx == 3 && (activeSegment?.keyframes?.isNotEmpty() == true)) {
                             "$label (${activeSegment.keyframes.size})"
+                        } else if (isCursiveActiveBadge && !selected) {
+                            "● $label"
                         } else label,
-                        fontSize = 11.sp,
+                        fontSize = 10.5.sp,
                         fontWeight = FontWeight.Bold,
-                        color = if (selected) CapBackground else CapTextSecondary,
-                        maxLines = 1
+                        color = when {
+                            selected -> CapBackground
+                            isCursiveActiveBadge -> CapAccentCyan
+                            else -> CapTextSecondary
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
         }
 
         if (subTab == 1) {
+            // ---- DEDICATED CURSIVE PEN (HANDWRITING WRITE-ON) OPTION ----
+            val cursiveEnabled = currentAnimation == CaptionAnimation.CURSIVE_WRITE
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(CapSurfaceElevated)
+                    .border(
+                        width = if (cursiveEnabled) 1.5.dp else 1.dp,
+                        color = if (cursiveEnabled) CapSelectionYellow else CapDivider,
+                        shape = RoundedCornerShape(16.dp)
+                    )
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(11.dp))
+                                .background(if (cursiveEnabled) CapSelectionYellow else CapBackground)
+                                .border(1.dp, if (cursiveEnabled) CapSelectionYellow else CapDivider, RoundedCornerShape(11.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Edit,
+                                contentDescription = "Cursive pen write-on",
+                                tint = if (cursiveEnabled) CapBackground else CapAccentCyan,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "Cursive Pen Write-On",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = CapTextPrimary
+                            )
+                            Text(
+                                text = if (cursiveEnabled) "Active on captions • smooth ink sweep" else "Smooth handwriting ink reveal for any font",
+                                fontSize = 11.sp,
+                                color = if (cursiveEnabled) CapAccentCyan else CapTextTimestamp
+                            )
+                        }
+                    }
+                    Switch(
+                        checked = cursiveEnabled,
+                        onCheckedChange = { enabled ->
+                            val targetAnim = if (enabled) CaptionAnimation.CURSIVE_WRITE else CaptionAnimation.NONE
+                            onSelectAnimation(
+                                targetAnim,
+                                if (enabled && durationMs < 250L) 850L else durationMs,
+                                currentDirection,
+                                speedMultiplier
+                            )
+                        },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = CapBackground,
+                            checkedTrackColor = CapSelectionYellow
+                        ),
+                        modifier = Modifier.testTag("cursive_pen_enable_switch")
+                    )
+                }
+
+                Text(
+                    text = "Works smoothly with cursive, script, Hindi & custom TTF/OTF fonts using a slanted feathered ink edge — with full top & bottom clearance so loops, matras, glow & outlines never clip.",
+                    fontSize = 11.sp,
+                    color = CapTextSecondary,
+                    lineHeight = 15.sp
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = {
+                            onSelectAnimation(
+                                CaptionAnimation.CURSIVE_WRITE,
+                                if (durationMs < 250L) 850L else durationMs,
+                                currentDirection,
+                                speedMultiplier
+                            )
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = CapSelectionYellow,
+                            contentColor = CapBackground
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("cursive_pen_apply_button")
+                    ) {
+                        Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            if (cursiveEnabled) "Replay Line" else "Enable & Preview",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    if (cursiveEnabled) {
+                        OutlinedButton(
+                            onClick = {
+                                onSelectAnimation(CaptionAnimation.NONE, durationMs, currentDirection, speedMultiplier)
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, CapDivider)
+                        ) {
+                            Text("Turn Off", fontSize = 12.sp, color = CapTextPrimary)
+                        }
+                    }
+                }
+            }
+
+            // Pen write duration (1ms to 10s)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(CapSurfaceElevated)
+                    .border(1.dp, CapDivider, RoundedCornerShape(14.dp))
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                val formattedDur = if (durationMs >= 1000L) {
+                    String.format(java.util.Locale.US, "%.1fs", durationMs / 1000f)
+                } else {
+                    "${durationMs}ms"
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Pen writing duration", fontSize = 12.sp, color = CapTextSecondary)
+                    Text(
+                        formattedDur,
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = CapAccentCyan
+                    )
+                }
+                Slider(
+                    value = durationMs.toFloat().coerceIn(50f, 10000f),
+                    onValueChange = {
+                        onSelectAnimation(
+                            CaptionAnimation.CURSIVE_WRITE,
+                            it.toLong().coerceIn(50L, 10000L),
+                            currentDirection,
+                            speedMultiplier
+                        )
+                    },
+                    valueRange = 50f..10000f,
+                    colors = SliderDefaults.colors(thumbColor = CapAccentCyan, activeTrackColor = CapAccentCyan),
+                    modifier = Modifier.testTag("cursive_pen_duration_slider")
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf(400L to "Fast", 850L to "Normal", 1600L to "Slow", 3000L to "Poem").forEach { (ms, label) ->
+                        val active = abs(durationMs - ms) <= 120L
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (active) CapAccentCyan else CapBackground)
+                                .border(1.dp, if (active) CapAccentCyan else CapDivider, RoundedCornerShape(8.dp))
+                                .clickable {
+                                    onSelectAnimation(CaptionAnimation.CURSIVE_WRITE, ms, currentDirection, speedMultiplier)
+                                }
+                                .padding(vertical = 7.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = label,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (active) CapBackground else CapTextSecondary
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Tip card connecting with the double-tap timeline slider
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(CapBackground)
+                    .border(1.dp, CapAccentCyan.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                    .padding(11.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(Icons.Rounded.Timeline, contentDescription = null, tint = CapAccentCyan, modifier = Modifier.size(16.dp))
+                Text(
+                    text = "Tip: Double-tap any line on the timeline to set the exact point where Cursive Pen finishes writing and stays static.",
+                    fontSize = 10.5.sp,
+                    color = CapTextSecondary,
+                    lineHeight = 14.sp
+                )
+            }
+
+            Spacer(Modifier.height(10.dp))
+            return@Column
+        }
+
+        if (subTab == 2) {
             // ---- MOTION GRAPH (CUBIC BEZIER) EDITOR ----
             EasingGraphEditor(
                 curve = currentEasingCurve,
@@ -1037,7 +1273,7 @@ fun StudioMotionTab(
             return@Column
         }
 
-        if (subTab == 2) {
+        if (subTab == 3) {
             // ---- KEYFRAME EDITOR ----
             val seg = activeSegment
             if (seg == null) {
@@ -1306,23 +1542,58 @@ fun StudioMotionTab(
             }
         }
 
-        // Quick active graph pill jumping directly to Graph tab
+        // Quick shortcut cards to Cursive Pen & Motion Graph
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
-                .background(CapBackground)
-                .border(1.dp, CapAccentCyan.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
-                .clickable { subTab = 1 }
-                .padding(horizontal = 10.dp, vertical = 7.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Icon(Icons.Rounded.Timeline, contentDescription = null, tint = CapAccentCyan, modifier = Modifier.size(16.dp))
-                Text("Motion Graph: ${currentEasingCurve.presetName}", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = CapTextPrimary)
+            val isCursiveActive = currentAnimation == CaptionAnimation.CURSIVE_WRITE
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(if (isCursiveActive) CapActiveSegment else CapBackground)
+                    .border(
+                        1.dp,
+                        if (isCursiveActive) CapSelectionYellow else CapDivider,
+                        RoundedCornerShape(10.dp)
+                    )
+                    .clickable { subTab = 1 }
+                    .padding(horizontal = 9.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Icon(Icons.Outlined.Edit, contentDescription = null, tint = CapSelectionYellow, modifier = Modifier.size(14.dp))
+                Text(
+                    text = if (isCursiveActive) "Cursive Pen: ON" else "Cursive Pen →",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (isCursiveActive) CapSelectionYellow else CapTextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
-            Text("Edit curve →", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = CapAccentCyan)
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(CapBackground)
+                    .border(1.dp, CapAccentCyan.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                    .clickable { subTab = 2 }
+                    .padding(horizontal = 9.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Icon(Icons.Rounded.Timeline, contentDescription = null, tint = CapAccentCyan, modifier = Modifier.size(14.dp))
+                Text(
+                    text = currentEasingCurve.presetName,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = CapTextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
 
         // ---- Direction Mode Toggle: Classic | Right → (applies to every animation!) ----
@@ -1369,7 +1640,7 @@ fun StudioMotionTab(
             verticalArrangement = Arrangement.spacedBy(8.dp),
             maxItemsInEachRow = 3
         ) {
-            CaptionAnimation.entries.forEach { anim ->
+            CaptionAnimation.entries.filter { it != CaptionAnimation.CURSIVE_WRITE }.forEach { anim ->
                 val selected = currentAnimation == anim
                 val cardTitle = if (isRightMode && anim != CaptionAnimation.NONE) {
                     "${anim.displayName} →"

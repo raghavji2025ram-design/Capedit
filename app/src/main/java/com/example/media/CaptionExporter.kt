@@ -347,6 +347,8 @@ object CaptionExporter {
                     "\\pos($posX,$posY)\\fscx100\\fscy100\\t(0,${(animDur / 4).coerceAtLeast(1L)},\\fscx112\\fscy112)\\t(${(animDur / 4).coerceAtLeast(1L)},${(animDur / 2).coerceAtLeast(2L)},\\fscx100\\fscy100)"
                 seg.animation == CaptionAnimation.GLITCH_SNAP ->
                     "\\pos($posX,$posY)\\fscx116\\fscy92\\t(0,${(animDur / 3).coerceAtLeast(1L)},\\fscx96\\fscy104)\\t(${(animDur / 3).coerceAtLeast(1L)},$animDur,\\fscx100\\fscy100)"
+                seg.animation == CaptionAnimation.CURSIVE_WRITE ->
+                    "\\pos($posX,$posY)\\fad(${(animDur / 2).coerceAtLeast(1L)},120)\\t(0,$animDur,\\blur0)"
                 else -> "\\pos($posX,$posY)"
             }
             val lineText = buildString {

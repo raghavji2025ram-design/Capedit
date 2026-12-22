@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -38,9 +39,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeJoin
@@ -54,6 +59,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -61,13 +67,16 @@ import com.example.data.model.CaptionAnimation
 import com.example.data.model.Project
 import com.example.data.model.Style
 import com.example.data.model.cubicBezierEase
+import com.example.data.model.effectiveAnimCompleteMs
 import com.example.data.model.effectiveBoxHeightScale
 import com.example.data.model.effectiveBoxOffsetX
 import com.example.data.model.effectiveBoxOffsetY
 import com.example.data.model.effectiveBoxWidthFraction
 import com.example.data.model.effectiveStyleFor
 import com.example.data.model.evaluateKeyframes
+import com.example.data.model.isSegmentAnimSettled
 import com.example.data.model.parseHexColor
+import com.example.data.model.resolveWordAnimTiming
 import com.example.data.model.snapRotationAngle
 import com.example.media.FontManager
 import com.example.ui.theme.CapAccentCyan
@@ -137,6 +146,7 @@ fun CaptionOverlay(
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
+            .graphicsLayer { clip = false }
             .then(
                 if (showBoundingBox) {
                     Modifier.pointerInput(project.id, activeSegment.id) {
@@ -220,14 +230,22 @@ fun CaptionOverlay(
         val segDur = (activeSegment.animationDurationMs.coerceIn(1L, 10_000L) / segSpeed).coerceAtLeast(1f)
         val isPlayingSeg = playbackMs in activeSegment.start..activeSegment.end
 
+        val hasCustomAnimEnd = activeSegment.animationCompleteFraction != null
+        val customCompleteAtMs = if (hasCustomAnimEnd) effectiveAnimCompleteMs(activeSegment) else activeSegment.end
+        val isSegmentSettled = isSegmentAnimSettled(activeSegment, playbackMs)
+
         val totalChars = activeSegment.words.sumOf { it.visibleText.length }.coerceAtLeast(1)
-        val visibleChars = if (segAnim == CaptionAnimation.TYPEWRITER && isPlayingSeg) {
-            val twSpan = (activeSegment.end - activeSegment.start).coerceAtLeast(100L).toFloat()
-            val twProg = (elapsed / minOf(segDur, twSpan).coerceAtLeast(1f)).coerceIn(0f, 1f)
+        val visibleChars = if (segAnim == CaptionAnimation.TYPEWRITER && isPlayingSeg && !isSegmentSettled) {
+            val twSpan = if (hasCustomAnimEnd) {
+                (customCompleteAtMs - activeSegment.start).coerceAtLeast(1L).toFloat()
+            } else {
+                minOf(segDur, (activeSegment.end - activeSegment.start).coerceAtLeast(100L).toFloat()).coerceAtLeast(1f)
+            }
+            val twProg = (elapsed / twSpan).coerceIn(0f, 1f)
             (twProg * totalChars).toInt()
         } else totalChars
 
-        val wavePhase = if (isPlayingSeg) (elapsed / 260f) * segSpeed else 0f
+        val wavePhase = if (isPlayingSeg && !isSegmentSettled) (elapsed / 260f) * segSpeed else 0f
 
         // Detect whether words have distinct timestamps; otherwise stagger them smoothly word-by-word
         val hasDistinctWordTimes = activeSegment.words.size <= 1 ||
@@ -241,13 +259,14 @@ fun CaptionOverlay(
         val combinedOffsetX = segOffsetX + kf.offsetX
         val combinedOffsetY = segOffsetY + kf.offsetY
         val customBoxPadY = ((segHeightScale - 1f).coerceAtLeast(0f) * 18f * previewScale).dp
-        val lineGapDp = (3f * previewScale * segHeightScale).coerceIn(1f, 34f).dp
+        val lineGapDp = (4f * previewScale * segHeightScale).coerceIn(2f, 36f).dp
         val boxMinHeightDp = if (segHeightScale > 1.02f) (34f * previewScale * segHeightScale).dp else 0.dp
 
         Box(
             modifier = Modifier
                 .align(Alignment.Center)
                 .wrapContentWidth(unbounded = true)
+                .wrapContentHeight(unbounded = true)
                 .offset {
                     IntOffset(
                         x = (combinedOffsetX * boxW).roundToInt(),
@@ -262,12 +281,14 @@ fun CaptionOverlay(
                     clip = false
                 }
         ) {
-            // Main caption box with border (unbounded rotated width so words never clip or break mid-word)
+            // Main caption box with border (unbounded rotated width & height so words never clip during animation)
             Box(
                 modifier = Modifier
                     .wrapContentWidth(unbounded = true)
+                    .wrapContentHeight(unbounded = true)
                     .widthIn(max = rotatedMaxWidth)
                     .heightIn(min = boxMinHeightDp)
+                    .graphicsLayer { clip = false }
                     .then(
                         if (showBoundingBox) {
                             val borderColor = when {
@@ -282,9 +303,9 @@ fun CaptionOverlay(
                                     color = borderColor,
                                     shape = RoundedCornerShape(6.dp)
                                 )
-                                .padding(horizontal = 10.dp, vertical = 6.dp + customBoxPadY)
+                                .padding(horizontal = 10.dp, vertical = 8.dp + customBoxPadY)
                         } else {
-                            Modifier.padding(horizontal = 6.dp, vertical = 4.dp + customBoxPadY)
+                            Modifier.padding(horizontal = 6.dp, vertical = 6.dp + customBoxPadY)
                         }
                     )
             ) {
@@ -295,7 +316,9 @@ fun CaptionOverlay(
                         Alignment.CenterHorizontally
                     ),
                     verticalArrangement = Arrangement.spacedBy(lineGapDp),
-                    modifier = Modifier.align(Alignment.Center)
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .graphicsLayer { clip = false }
                 ) {
                     activeSegment.words.forEachIndexed { wIdx, word ->
                         val full = word.visibleText
@@ -314,36 +337,42 @@ fun CaptionOverlay(
                                 segDir
                             }
                             val isRightDir = wordDir == com.example.data.model.CaptionAnimationDirection.RIGHT
-                            val rawWordStart = if (hasDistinctWordTimes) {
-                                word.start.coerceIn(activeSegment.start, activeSegment.end)
-                            } else {
-                                activeSegment.start + wIdx * autoStaggerMs
-                            }
-                            val wElapsed = playbackMs - rawWordStart
                             val hasCustomWordAnim = st.animation != null && st.animation != CaptionAnimation.NONE
                             val wSpeed = (if (hasCustomWordAnim) st.animationSpeed else activeSegment.animationSpeed)
                                 .coerceIn(0.25f, 4.0f)
                             val wDurRaw = (if (hasCustomWordAnim) st.animationDurationMs else activeSegment.animationDurationMs)
                                 .coerceIn(1L, 10_000L).toFloat()
-                            val wDur = (wDurRaw / wSpeed).coerceAtLeast(1f)
+                            val defaultWDur = (wDurRaw / wSpeed).coerceAtLeast(1f)
+                            val timing = resolveWordAnimTiming(
+                                segment = activeSegment,
+                                wordIndex = wIdx,
+                                word = word,
+                                defaultWordDurationMs = defaultWDur,
+                                hasDistinctWordTimes = hasDistinctWordTimes,
+                                autoStaggerMs = autoStaggerMs,
+                                playbackMs = playbackMs
+                            )
+                            val wordSettled = timing.isSettled
+                            val wElapsed = playbackMs - timing.wordStartMs
+                            val wDur = timing.wordDurationMs
 
-                            // Instant 1ms snap shows 1f cleanly without division issues or NaN
-                            val wp = if (!isPlayingSeg || wordAnim == CaptionAnimation.NONE) {
+                            // When animationCompleteFraction has passed, freeze completely static in place!
+                            val wp = if (wordSettled || !isPlayingSeg || wordAnim == CaptionAnimation.NONE) {
                                 1f
                             } else if (wElapsed < 0L) {
                                 0f
                             } else {
                                 (wElapsed.toFloat() / wDur).let { if (it.isNaN()) 1f else it.coerceIn(0f, 1f) }
                             }
-                            val wordVisible = !isPlayingSeg || wordAnim == CaptionAnimation.NONE || wElapsed >= 0L
-                            val wTimeSec = (wElapsed.coerceAtLeast(0L) / 1000f) * wSpeed
+                            val wordVisible = wordSettled || !isPlayingSeg || wordAnim == CaptionAnimation.NONE || wElapsed >= 0L
+                            val wTimeSec = if (wordSettled) 0f else (wElapsed.coerceAtLeast(0L) / 1000f) * wSpeed
 
                             val wordCurve = if (hasCustomWordAnim) st.easingCurve else segCurve
-                            val easedP = cubicBezierEase(wp, wordCurve)
+                            val easedP = if (wordSettled) 1f else cubicBezierEase(wp, wordCurve)
                             val clampedEasedAlpha = easedP.coerceIn(0f, 1f)
 
                             // Base smooth rightward sweep for the "Right →" version of EVERY animation
-                            val rightGlideX = if (isRightDir && wordAnim != CaptionAnimation.NONE && isPlayingSeg) {
+                            val rightGlideX = if (!wordSettled && isRightDir && wordAnim != CaptionAnimation.NONE && isPlayingSeg) {
                                 val dist = when (wordAnim) {
                                     CaptionAnimation.SLIDE_LEFT -> 68f
                                     CaptionAnimation.SMOOTH_RISE, CaptionAnimation.SLIDE_UP -> 46f
@@ -353,7 +382,7 @@ fun CaptionOverlay(
                                 -(1f - easedP) * dist * previewScale
                             } else 0f
 
-                            val wScale = if (!wordVisible || wordAnim == CaptionAnimation.NONE) 1f else when (wordAnim) {
+                            val wScale = if (wordSettled || !wordVisible || wordAnim == CaptionAnimation.NONE) 1f else when (wordAnim) {
                                 CaptionAnimation.POP_IN -> 0.55f + 0.45f * easedP
                                 CaptionAnimation.WORD_BOUNCE ->
                                     1f + 0.16f * sin(wp * PI.toFloat()).coerceAtLeast(0f)
@@ -374,7 +403,7 @@ fun CaptionOverlay(
                                 else -> 1f
                             }
 
-                            val wShiftX = if (!wordVisible || wordAnim == CaptionAnimation.NONE) 0f else {
+                            val wShiftX = if (wordSettled || !wordVisible || wordAnim == CaptionAnimation.NONE) 0f else {
                                 val ownX = when (wordAnim) {
                                     CaptionAnimation.SLIDE_LEFT ->
                                         if (isRightDir) 0f else (1f - easedP) * 58f * previewScale
@@ -390,7 +419,7 @@ fun CaptionOverlay(
                                 ownX + rightGlideX
                             }
 
-                            val wShiftY = if (!wordVisible || wordAnim == CaptionAnimation.NONE) 0f else when (wordAnim) {
+                            val wShiftY = if (wordSettled || !wordVisible || wordAnim == CaptionAnimation.NONE) 0f else when (wordAnim) {
                                 CaptionAnimation.WORD_BOUNCE ->
                                     -8f * previewScale * sin(wp * PI.toFloat()).coerceAtLeast(0f)
                                 CaptionAnimation.SLIDE_UP ->
@@ -407,6 +436,7 @@ fun CaptionOverlay(
                             }
 
                             val wAlpha = when {
+                                wordSettled -> 1f
                                 !wordVisible -> 0f
                                 wordAnim == CaptionAnimation.NONE || !isPlayingSeg -> 1f
                                 wordAnim == CaptionAnimation.POP_IN -> (wp * 3.0f).coerceIn(0f, 1f)
@@ -427,19 +457,23 @@ fun CaptionOverlay(
                                 else -> 1f
                             }
 
-                            val wordBlur = if (!wordVisible || !isPlayingSeg) 0f else when (wordAnim) {
+                            val wordBlur = if (wordSettled || !wordVisible || !isPlayingSeg) 0f else when (wordAnim) {
                                 CaptionAnimation.BLUR_REVEAL -> (1f - clampedEasedAlpha).coerceIn(0f, 1f)
                                 CaptionAnimation.SPARKLE_FADE -> ((1f - clampedEasedAlpha) * 0.45f).coerceIn(0f, 1f)
                                 else -> 0f
                             }
 
-                            val wordGlowBoost = if (!wordVisible || !isPlayingSeg) 0f else when (wordAnim) {
+                            val wordGlowBoost = if (wordSettled || !wordVisible || !isPlayingSeg) 0f else when (wordAnim) {
                                 CaptionAnimation.GLOW_PULSE ->
                                     0.65f + 0.55f * (0.5f + 0.5f * sin(wTimeSec * 4.2f - wIdx * 0.4f))
                                 CaptionAnimation.SPARKLE_FADE ->
                                     0.35f + 0.25f * (0.5f + 0.5f * sin(wTimeSec * 5.8f - wIdx * 0.4f))
                                 else -> 0f
                             }
+
+                            val cursiveReveal = if (wordAnim == CaptionAnimation.CURSIVE_WRITE && isPlayingSeg && !wordSettled) {
+                                if (!wordVisible) 0f else clampedEasedAlpha
+                            } else 1f
 
                             StyledCaptionWord(
                                 displayText = shownText,
@@ -448,12 +482,17 @@ fun CaptionOverlay(
                                 heightScale = segHeightScale,
                                 softBlurAmount = wordBlur,
                                 glowPulseBoost = wordGlowBoost,
+                                cursiveRevealProgress = cursiveReveal,
+                                usesCursiveWrite = wordAnim == CaptionAnimation.CURSIVE_WRITE,
                                 modifier = Modifier.graphicsLayer {
                                     scaleX = wScale
                                     scaleY = wScale
                                     translationX = wShiftX
                                     translationY = wShiftY
-                                    alpha = wAlpha
+                                    alpha = if (wordAnim == CaptionAnimation.CURSIVE_WRITE) {
+                                        if (wordVisible || wordSettled) 1f else 0f
+                                    } else wAlpha
+                                    clip = false
                                 }
                             )
                         }
@@ -634,6 +673,8 @@ private fun StyledCaptionWord(
     heightScale: Float = 1.0f,
     softBlurAmount: Float = 0f,
     glowPulseBoost: Float = 0f,
+    cursiveRevealProgress: Float = 1f,
+    usesCursiveWrite: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val fontSizeSp = (style.size * previewScale).coerceIn(7f, 44f).sp
@@ -649,7 +690,8 @@ private fun StyledCaptionWord(
     val glowCol = remember(glowHex) { parseHexColor(glowHex, Color.White) }
     val effectiveGlow = style.glow || glowPulseBoost > 0.05f
     val glowStrength = (if (style.glow) style.glowIntensity else 0.45f).coerceIn(0.05f, 2.5f) + glowPulseBoost * 0.65f
-    val lineHeightSp = fontSizeSp * (1.24f * heightScale.coerceIn(0.6f, 2.4f))
+    // Safe minimum lineHeight prevents top/bottom clipping on tall cursive, Devanagari & bold outline glyphs
+    val lineHeightSp = fontSizeSp * (1.42f * heightScale.coerceIn(0.78f, 2.4f)).coerceAtLeast(1.36f)
 
     val textBrush: Brush? = remember(style.hasGradient, style.gradientStart, style.gradientEnd, style.gradientAngle) {
         if (style.hasGradient) {
@@ -687,17 +729,58 @@ private fun StyledCaptionWord(
     }
     val boxShape = remember(previewScale) { RoundedCornerShape((6f * previewScale).dp) }
     val platformStyle = remember { PlatformTextStyle(includeFontPadding = true) }
-    val overhangPadX = remember(style.italic, style.fontFamily, previewScale) {
-        (if (style.italic || style.fontFamily.contains("Script", true) || style.fontFamily.contains("Cursive", true) || style.fontFamily.contains("Dancing", true) || style.fontFamily.contains("Pacifico", true) || style.fontFamily.contains("Caveat", true) || style.fontFamily.contains("Great", true) || style.fontFamily.contains("Alex", true) || style.fontFamily.contains("Satisfy", true) || style.fontFamily.contains("Lobster", true)) 5f else 2f) * previewScale
+    val isCursiveOrItalic = remember(style.italic, style.fontFamily) {
+        style.italic || style.fontFamily.contains("Script", true) || style.fontFamily.contains("Cursive", true) ||
+            style.fontFamily.contains("Dancing", true) || style.fontFamily.contains("Pacifico", true) ||
+            style.fontFamily.contains("Caveat", true) || style.fontFamily.contains("Great", true) ||
+            style.fontFamily.contains("Alex", true) || style.fontFamily.contains("Satisfy", true) ||
+            style.fontFamily.contains("Lobster", true)
     }
+    val isCursiveRevealing = cursiveRevealProgress < 0.999f
+    // Keep overhang padding stable for the entire lifetime of a word so completing CURSIVE_WRITE never shifts layout
+    val overhangPadX = remember(isCursiveOrItalic, usesCursiveWrite, previewScale) {
+        (if (isCursiveOrItalic || usesCursiveWrite) 8f else 2.5f) * previewScale
+    }
+    val overhangPadY = remember(isCursiveOrItalic, usesCursiveWrite, previewScale) {
+        (if (usesCursiveWrite) 9f else if (isCursiveOrItalic) 7f else 4f) * previewScale
+    }
+
+    // Apply offscreen DstIn slanted pen-nib mask ONLY while actively writing so full text renders unclipped with zero overhead
+    val revealModifier = if (isCursiveRevealing) {
+        Modifier
+            .graphicsLayer {
+                compositingStrategy = CompositingStrategy.Offscreen
+                clip = false
+            }
+            .drawWithContent {
+                if (cursiveRevealProgress <= 0.001f) return@drawWithContent
+                drawContent()
+                val padX = size.height * 0.35f + 16f
+                val padY = size.height * 0.65f + 24f
+                val feather = (size.height * 0.28f).coerceIn(10f, 38f)
+                val edgeX = -feather + (size.width + feather * 2f) * cursiveRevealProgress.coerceIn(0f, 1f)
+                val maskBrush = Brush.linearGradient(
+                    colors = listOf(Color.Black, Color.Transparent),
+                    start = Offset(edgeX - feather * 0.55f, 0f),
+                    end = Offset(edgeX + feather * 0.55f, size.height * 0.22f)
+                )
+                drawRect(
+                    brush = maskBrush,
+                    topLeft = Offset(-padX, -padY),
+                    size = Size(size.width + padX * 2f, size.height + padY * 2f),
+                    blendMode = BlendMode.DstIn
+                )
+            }
+    } else Modifier
 
     // Draw background/border behind text WITHOUT clipping so cursive overhangs, outlines & glows are never cut off
     Box(
         modifier = modifier
+            .then(revealModifier)
             .graphicsLayer { clip = false }
             .padding(
                 horizontal = (if (hasBoxBg || hasBoxBorder) 2f else overhangPadX * 0.5f).dp,
-                vertical = (1f * previewScale).dp
+                vertical = overhangPadY.dp
             ),
         contentAlignment = Alignment.Center
     ) {
@@ -723,7 +806,7 @@ private fun StyledCaptionWord(
                 .graphicsLayer { clip = false }
                 .padding(
                     horizontal = ((if (hasBoxBg || hasBoxBorder) 6f else 0f) + overhangPadX).dp,
-                    vertical = (if (hasBoxBg || hasBoxBorder) 2.5f else 1f).times(previewScale).dp
+                    vertical = ((if (hasBoxBg || hasBoxBorder) 3.5f else 2f) * previewScale).dp
                 ),
             contentAlignment = Alignment.Center
         ) {
@@ -732,6 +815,7 @@ private fun StyledCaptionWord(
                 Text(
                     text = displayText,
                     softWrap = false,
+                    overflow = TextOverflow.Visible,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.alpha((0.68f * glowStrength).coerceIn(0.18f, 0.95f)),
                     style = TextStyle(
@@ -752,6 +836,7 @@ private fun StyledCaptionWord(
                 Text(
                     text = displayText,
                     softWrap = false,
+                    overflow = TextOverflow.Visible,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.alpha((0.5f * glowStrength).coerceIn(0.15f, 0.85f)),
                     style = TextStyle(
@@ -777,6 +862,7 @@ private fun StyledCaptionWord(
                 Text(
                     text = displayText,
                     softWrap = false,
+                    overflow = TextOverflow.Visible,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.alpha((softBlurAmount * 0.45f).coerceIn(0f, 0.45f)),
                     style = TextStyle(
@@ -801,6 +887,7 @@ private fun StyledCaptionWord(
                 Text(
                     text = displayText,
                     softWrap = false,
+                    overflow = TextOverflow.Visible,
                     textAlign = TextAlign.Center,
                     style = TextStyle(
                         fontFamily = fontFamily,
@@ -823,6 +910,7 @@ private fun StyledCaptionWord(
             Text(
                 text = displayText,
                 softWrap = false,
+                overflow = TextOverflow.Visible,
                 textAlign = TextAlign.Center,
                 style = if (textBrush != null) {
                     TextStyle(

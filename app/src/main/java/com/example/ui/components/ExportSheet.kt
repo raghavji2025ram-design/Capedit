@@ -19,9 +19,12 @@ import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ClosedCaption
 import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.Movie
+import androidx.compose.material.icons.outlined.OpenInNew
+import androidx.compose.material.icons.outlined.SaveAlt
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Subtitles
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -67,6 +70,8 @@ fun ExportSheet(
     onStartExport: (ExportFormat) -> Unit,
     onCancelExport: () -> Unit,
     onShare: (ExportResult) -> Unit,
+    onOpenExport: (ExportResult) -> Unit = {},
+    onRetrySaveToGallery: (ExportResult) -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -168,27 +173,87 @@ fun ExportSheet(
 
                 exportState.result != null -> {
                     val res = exportState.result
+                    val savedOk = res.savedToGallery
+                    val sizeLabel = if (res.fileSizeBytes > 0L) {
+                        val mb = res.fileSizeBytes / (1024.0 * 1024.0)
+                        if (mb >= 1.0) String.format(java.util.Locale.US, " • %.1f MB", mb)
+                        else String.format(java.util.Locale.US, " • %d KB", (res.fileSizeBytes / 1024L).coerceAtLeast(1L))
+                    } else ""
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(16.dp))
-                            .background(CapChip)
+                            .background(if (savedOk) CapChip else CapDanger.copy(alpha = 0.14f))
+                            .border(
+                                width = 1.dp,
+                                color = if (savedOk) CapSuccess.copy(alpha = 0.45f) else CapDanger.copy(alpha = 0.6f),
+                                shape = RoundedCornerShape(16.dp)
+                            )
                             .padding(16.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Icon(
-                            Icons.Outlined.CheckCircle,
+                            imageVector = if (savedOk) Icons.Outlined.CheckCircle else Icons.Rounded.WarningAmber,
                             contentDescription = null,
-                            tint = CapSuccess,
+                            tint = if (savedOk) CapSuccess else CapDanger,
                             modifier = Modifier.size(28.dp)
                         )
-                        Column {
-                            Text("Export ready", fontWeight = FontWeight.SemiBold, color = CapTextPrimary)
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
-                                res.galleryMessage,
+                                text = if (savedOk) "Export saved$sizeLabel" else "Not saved to Gallery",
+                                fontWeight = FontWeight.SemiBold,
+                                color = CapTextPrimary
+                            )
+                            Text(
+                                text = res.galleryMessage,
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = CapTextSecondary
+                                color = if (savedOk) CapTextSecondary else CapDanger
+                            )
+                            if (!savedOk && !res.saveError.isNullOrBlank()) {
+                                Text(
+                                    text = res.saveError,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = CapTextSecondary
+                                )
+                            }
+                        }
+                    }
+                    if (!savedOk) {
+                        Button(
+                            onClick = { onRetrySaveToGallery(res) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(50.dp)
+                                .testTag("retry_save_gallery_button"),
+                            shape = RoundedCornerShape(50),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = CapSelectionYellow,
+                                contentColor = CapBackground
+                            )
+                        ) {
+                            Icon(Icons.Outlined.SaveAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Retry Save to Gallery", fontWeight = FontWeight.Bold)
+                        }
+                    } else {
+                        Button(
+                            onClick = { onOpenExport(res) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(50.dp)
+                                .testTag("open_export_gallery_button"),
+                            shape = RoundedCornerShape(50),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = CapSelectionYellow,
+                                contentColor = CapBackground
+                            )
+                        ) {
+                            Icon(Icons.Outlined.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                if (res.mimeType == "video/mp4") "Open in Gallery / Player" else "Open Exported File",
+                                fontWeight = FontWeight.Bold
                             )
                         }
                     }

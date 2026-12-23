@@ -354,4 +354,42 @@ class CaptionStudioFeaturesTest {
         assertEquals(0f, legacyDecoded.wordSpacing, 0.001f)
         assertEquals(0f, legacyDecoded.lineSpacing, 0.001f)
     }
+
+    @Test
+    fun normalStyleAndHighlights_stayStrictlyIndependent() {
+        val initialGlobal = Style(
+            fontFamily = "Poppins",
+            size = 20f,
+            textColor = "#FFFFFFFF",
+            glow = false
+        )
+        val normalWord = Word(id = "w1", text = "Dekha", start = 0L, end = 500L, style = null)
+        val highlightWord = com.example.data.model.mergeStyleIntoWord(
+            word = Word(id = "w2", text = "khwaab", start = 500L, end = 1000L, style = null),
+            globalStyle = initialGlobal
+        ) { s -> s.copy(textColor = "#FF10B981", glow = true, glowIntensity = 1.6f) }
+
+        // Highlighting word 2 must leave initialGlobal and normalWord untouched
+        assertEquals("#FFFFFFFF", initialGlobal.textColor)
+        assertFalse(initialGlobal.glow)
+        assertNull(normalWord.style)
+        assertNotNull(highlightWord.style)
+        assertEquals("#FF10B981", highlightWord.style!!.textColor)
+
+        // Changing globalStyle later must leave the highlighted word's snapshot completely intact
+        val editedGlobal = initialGlobal.copy(
+            fontFamily = "Montserrat",
+            size = 28f,
+            textColor = "#FFFACC15",
+            wordSpacing = 6f
+        )
+        assertEquals("Montserrat", editedGlobal.fontFamily)
+        assertEquals("Poppins", highlightWord.style!!.fontFamily)
+        assertEquals(20f, highlightWord.style!!.size, 0.001f)
+        assertEquals("#FF10B981", highlightWord.style!!.textColor)
+        assertTrue(highlightWord.style!!.glow)
+        assertEquals(1.6f, highlightWord.style!!.glowIntensity, 0.001f)
+        assertEquals(0f, highlightWord.style!!.wordSpacing, 0.001f)
+    }
 }
+

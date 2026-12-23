@@ -36,6 +36,7 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FormatBold
 import androidx.compose.material.icons.outlined.FormatItalic
 import androidx.compose.material.icons.outlined.FormatUnderlined
+import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Subtitles
 import androidx.compose.material.icons.outlined.TextFields
@@ -399,6 +400,7 @@ fun StudioStyleTab(
     fonts: List<CustomFont>,
     applyToSelectedOnly: Boolean,
     selectedWordCount: Int,
+    protectedHighlightCount: Int = 0,
     activeSegment: Segment? = null,
     onToggleScope: (Boolean) -> Unit,
     onUpdateStyle: ((Style) -> Style) -> Unit,
@@ -429,17 +431,40 @@ fun StudioStyleTab(
             .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Scope selector when words are selected
-        if (selectedWordCount > 0) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(CapBackground)
-                    .padding(3.dp)
-            ) {
-                ScopeTabButton("All captions", !applyToSelectedOnly, Modifier.weight(1f)) { onToggleScope(false) }
-                ScopeTabButton("Selected ($selectedWordCount)", applyToSelectedOnly, Modifier.weight(1f)) { onToggleScope(true) }
+        // Explicit separation notice: Style tab edits normal text only without touching Highlights
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(CapAccentCyan.copy(alpha = 0.12f))
+                .border(1.dp, CapAccentCyan.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                .padding(horizontal = 12.dp, vertical = 8.dp)
+                .testTag("style_normal_only_banner"),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Palette,
+                contentDescription = null,
+                tint = CapAccentCyan,
+                modifier = Modifier.size(16.dp)
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Normal text style only",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = CapAccentCyan
+                )
+                Text(
+                    text = if (protectedHighlightCount > 0) {
+                        "$protectedHighlightCount highlighted word(s) stay protected & separate"
+                    } else {
+                        "Changes here never overwrite highlighted words"
+                    },
+                    fontSize = 10.sp,
+                    color = CapTextSecondary
+                )
             }
         }
 

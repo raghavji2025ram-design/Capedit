@@ -145,9 +145,13 @@ class ExportForegroundService : Service() {
                         result = exportResult
                     )
                     postFinishedNotification(
-                        title = "Export complete",
-                        text = exportResult.galleryMessage,
-                        isError = false
+                        title = if (exportResult.savedToGallery) "Export complete" else "Gallery save failed",
+                        text = if (exportResult.savedToGallery) {
+                            exportResult.galleryMessage
+                        } else {
+                            exportResult.saveError ?: exportResult.galleryMessage
+                        },
+                        isError = !exportResult.savedToGallery
                     )
                 }.onFailure { err ->
                     val errMsg = err.localizedMessage ?: "Export failed."
@@ -353,6 +357,18 @@ class ExportForegroundService : Service() {
         fun resetExportState() {
             if (!_exportState.value.isExporting) {
                 _exportState.value = ExportUiState()
+            }
+        }
+
+        fun updateExportResult(updated: ExportResult) {
+            _exportState.update {
+                it.copy(
+                    isExporting = false,
+                    progress = 1f,
+                    message = updated.galleryMessage,
+                    result = updated,
+                    error = null
+                )
             }
         }
     }

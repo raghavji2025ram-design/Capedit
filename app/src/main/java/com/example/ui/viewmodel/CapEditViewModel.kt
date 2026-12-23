@@ -28,6 +28,7 @@ import com.example.data.model.Segment
 import com.example.data.model.Style
 import com.example.data.model.TranscriptionOptions
 import com.example.data.model.Word
+import com.example.data.model.evaluateKeyframes
 import com.example.data.model.mergeStyleIntoWord
 import com.example.data.model.normalizeRotationDeg
 import com.example.data.model.sanitizeSegmentTimings
@@ -989,9 +990,22 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
                     if (seg.id != segmentId) return@map seg
                     val span = (seg.end - seg.start).coerceAtLeast(tokens.size * 60L)
                     val step = (span / tokens.size).coerceAtLeast(60L)
+                    val usedIndices = mutableSetOf<Int>()
                     var cursor = seg.start
                     val words = tokens.mapIndexed { idx, tok ->
-                        val prev = seg.words.getOrNull(idx)
+                        // Prefer matching existing word by text so adding/removing a word never shifts highlights onto wrong words
+                        val textMatchIdx = seg.words.indexOfFirst { w ->
+                            seg.words.indexOf(w) !in usedIndices && w.text.equals(tok, ignoreCase = true)
+                        }.takeIf { it >= 0 }
+                            ?: seg.words.indices.firstOrNull { i ->
+                                i !in usedIndices && seg.words[i].text.equals(tok, ignoreCase = true)
+                            }
+                        val fallbackIdx = if (textMatchIdx == null && idx in seg.words.indices && idx !in usedIndices) idx else null
+                        val matchedIdx = textMatchIdx ?: fallbackIdx
+                        val prev = matchedIdx?.let {
+                            usedIndices.add(it)
+                            seg.words[it]
+                        }
                         val ws = cursor
                         val we = if (idx == tokens.lastIndex) seg.end.coerceAtLeast(ws + 60L) else ws + step
                         cursor = we
@@ -1059,18 +1073,72 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
         }
 
         val splitFrac = ((splitAt - target.start).toFloat() / segSpan.coerceAtLeast(1L)).coerceIn(0.05f, 0.95f)
+        val hasKeyframesBefore = target.keyframes.any { it.timeFraction < splitFrac - 0.001f }
+        val hasKeyframesAfter = target.keyframes.any { it.timeFraction > splitFrac + 0.001f }
+        val boundaryEval = if (target.keyframes.isNotEmpty() && hasKeyframesBefore && hasKeyframesAfter) {
+            evaluateKeyframes(target, splitAt, target.easingCurve)
+        } else null
+
         val firstKeyframes = target.keyframes
             .filter { it.timeFraction <= splitFrac }
             .map { it.copy(timeFraction = (it.timeFraction / splitFrac).coerceIn(0f, 1f)) }
+            .let { list ->
+                if (boundaryEval != null && list.none { it.timeFraction >= 0.99f }) {
+                    list + CaptionKeyframe(
+                        timeFraction = 1f,
+                        offsetX = boundaryEval.offsetX,
+                        offsetY = boundaryEval.offsetY,
+                        scale = boundaryEval.scale,
+                        rotationDeg = boundaryEval.rotationDeg,
+                        alpha = boundaryEval.alpha,
+                        easing = target.easingCurve
+                    )
+                } else list
+            }
         val secondKeyframes = target.keyframes
             .filter { it.timeFraction >= splitFrac }
             .map { it.copy(timeFraction = ((it.timeFraction - splitFrac) / (1f - splitFrac)).coerceIn(0f, 1f)) }
+            .let { list ->
+                if (boundaryEval != null && list.none { it.timeFraction <= 0.01f }) {
+                    listOf(
+                        CaptionKeyframe(
+                            timeFraction = 0f,
+                            offsetX = boundaryEval.offsetX,
+                            offsetY = boundaryEval.offsetY,
+                            scale = boundaryEval.scale,
+                            rotationDeg = boundaryEval.rotationDeg,
+                            alpha = boundaryEval.alpha,
+                            easing = target.easingCurve
+                        )
+                    ) + list
+                } else list
+            }
+
+        // Remap animationCompleteFraction proportionally so neither cut half plays out of sync
+        val origCompleteFrac = target.animationCompleteFraction
+        val firstCompleteFrac: Float?
+        val secondCompleteFrac: Float?
+        when {
+            origCompleteFrac == null -> {
+                firstCompleteFrac = null
+                secondCompleteFrac = null
+            }
+            origCompleteFrac <= splitFrac -> {
+                firstCompleteFrac = (origCompleteFrac / splitFrac).coerceIn(0.05f, 1.0f)
+                secondCompleteFrac = null
+            }
+            else -> {
+                firstCompleteFrac = null
+                secondCompleteFrac = ((origCompleteFrac - splitFrac) / (1f - splitFrac)).coerceIn(0.05f, 1.0f)
+            }
+        }
 
         val partA = target.copy(
             start = target.start,
             end = splitAt,
             words = firstWords,
-            keyframes = firstKeyframes
+            keyframes = firstKeyframes,
+            animationCompleteFraction = firstCompleteFrac
         )
         val partB = Segment(
             id = UUID.randomUUID().toString(),
@@ -1087,7 +1155,7 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
             boxOffsetY = target.boxOffsetY,
             boxWidthFraction = target.boxWidthFraction,
             boxHeightScale = target.boxHeightScale,
-            animationCompleteFraction = target.animationCompleteFraction
+            animationCompleteFraction = secondCompleteFrac
         )
 
         pushSnapshotAndApply { project ->
@@ -1581,11 +1649,9 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
     )
 
     fun applyPresetToSelectedWords(preset: HighlightPreset) {
-        val current = _currentProject.value ?: return
         val ids = _selectedWordIds.value
         if (ids.isEmpty()) {
-            val activeSeg = findActiveSegmentForBox(current) ?: current.segments.firstOrNull() ?: return
-            applyPresetToSegment(activeSeg.id, preset)
+            _toastMessage.value = "Select word(s) in Highlight tab first"
             return
         }
         pushSnapshotAndApply { project ->
@@ -1599,7 +1665,7 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
                 }
             )
         }
-        _toastMessage.value = "Applied \"${preset.name}\""
+        _toastMessage.value = "Applied \"${preset.name}\" to selected highlight(s)"
     }
 
     fun applyPresetToSegment(segmentId: String, preset: HighlightPreset) {
@@ -1607,30 +1673,42 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
             project.copy(
                 segments = project.segments.map { seg ->
                     if (seg.id != segmentId) return@map seg
+                    val hasAnyHighlight = seg.words.any { it.style != null }
                     seg.copy(
                         words = seg.words.map { w ->
-                            mergeStyleIntoWord(w, project.globalStyle) { applyPresetStyle(it, preset.style) }
+                            // If this line already has highlights, update ONLY highlighted words so normal text stays untouched
+                            if (hasAnyHighlight && w.style == null) w
+                            else mergeStyleIntoWord(w, project.globalStyle) { applyPresetStyle(it, preset.style) }
                         }
                     )
                 }
             )
         }
-        _toastMessage.value = "Applied \"${preset.name}\" to line"
+        _toastMessage.value = "Applied \"${preset.name}\" to highlighted words"
     }
 
     fun applyPresetToAllSegments(preset: HighlightPreset) {
+        val current = _currentProject.value ?: return
+        val totalHighlighted = current.segments.sumOf { s -> s.words.count { it.style != null } }
+        if (totalHighlighted == 0) {
+            _toastMessage.value = "No highlighted words yet — select words in Highlight tab first"
+            return
+        }
         pushSnapshotAndApply { project ->
             project.copy(
                 segments = project.segments.map { seg ->
                     seg.copy(
                         words = seg.words.map { w ->
-                            mergeStyleIntoWord(w, project.globalStyle) { applyPresetStyle(it, preset.style) }
+                            // Strictly update ONLY highlighted words so normal line text stays 100% untouched
+                            if (w.style != null) {
+                                mergeStyleIntoWord(w, project.globalStyle) { applyPresetStyle(it, preset.style) }
+                            } else w
                         }
                     )
                 }
             )
         }
-        _toastMessage.value = "Applied \"${preset.name}\" to all lines"
+        _toastMessage.value = "Applied \"${preset.name}\" to $totalHighlighted highlight(s) — normal text untouched"
     }
 
     // ---- Backup & Restore (Colors, Fonts, Presets) ----
@@ -1758,5 +1836,22 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
     fun shareExportResult(result: ExportResult) {
         runCatching { CaptionExporter.openShareSheet(context, result) }
             .onFailure { _toastMessage.value = "Could not open share sheet." }
+    }
+
+    fun openExportResult(result: ExportResult) {
+        runCatching { CaptionExporter.openInGallery(context, result) }
+            .onFailure { _toastMessage.value = "No app found to open this file." }
+    }
+
+    fun retrySaveExportToGallery(result: ExportResult) {
+        viewModelScope.launch {
+            val updated = CaptionExporter.retrySaveToGallery(context, result)
+            ExportForegroundService.updateExportResult(updated)
+            _toastMessage.value = if (updated.savedToGallery) {
+                updated.galleryMessage
+            } else {
+                updated.saveError ?: "Could not save to Gallery."
+            }
+        }
     }
 }

@@ -333,7 +333,7 @@ fun StudioHighlightTab(
         ) {
             if (highlightPresetsList.isEmpty()) {
                 Text(
-                    text = "Style a word with color & glow, tap \"Save preset\", then reuse it on any line or all lines in 1 tap.",
+                    text = "Style a word with color & glow, tap \"Save preset\", then reuse it on selected words or all highlighted words (normal text stays untouched).",
                     fontSize = 10.sp,
                     color = CapTextTimestamp,
                     lineHeight = 14.sp
@@ -397,7 +397,7 @@ fun StudioHighlightTab(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = "Apply All",
+                                text = "All Highlights",
                                 fontSize = 9.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = CapAccentCyan,

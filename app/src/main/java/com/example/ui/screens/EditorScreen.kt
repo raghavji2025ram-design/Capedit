@@ -225,6 +225,8 @@ fun EditorScreen(
     onCancelExport: () -> Unit,
     onResetExportState: () -> Unit,
     onShareExport: (ExportResult) -> Unit,
+    onOpenExport: (ExportResult) -> Unit = {},
+    onRetrySaveToGallery: (ExportResult) -> Unit = {},
     onDurationDetected: (Long) -> Unit = {}
 ) {
     var activeTab by remember { mutableStateOf<StudioTab?>(null) }
@@ -253,14 +255,14 @@ fun EditorScreen(
         }
     }
 
-    val effectiveEditStyle by remember(project.globalStyle, selectedSegment, selectedWordIds, applyStyleToSelectedOnly) {
+    val protectedHighlightCount by remember(project.segments) {
         derivedStateOf {
-            if (applyStyleToSelectedOnly && selectedWordIds.isNotEmpty()) {
-                project.segments.flatMap { it.words }.firstOrNull { it.id in selectedWordIds }?.style ?: project.globalStyle
-            } else {
-                project.globalStyle
-            }
+            project.segments.sumOf { seg -> seg.words.count { it.style != null } }
         }
+    }
+
+    val effectiveEditStyle by remember(project.globalStyle) {
+        derivedStateOf { project.globalStyle }
     }
 
     BackHandler {
@@ -829,19 +831,14 @@ fun EditorScreen(
                     )
 
                     StudioTab.STYLE -> StudioStyleTab(
-                        style = effectiveEditStyle,
+                        style = project.globalStyle,
                         fonts = fonts,
-                        applyToSelectedOnly = applyStyleToSelectedOnly && selectedWordIds.isNotEmpty(),
-                        selectedWordCount = selectedWordIds.size,
+                        applyToSelectedOnly = false,
+                        selectedWordCount = 0,
+                        protectedHighlightCount = protectedHighlightCount,
                         activeSegment = selectedSegment,
-                        onToggleScope = { applyStyleToSelectedOnly = it },
-                        onUpdateStyle = { transform ->
-                            if (applyStyleToSelectedOnly && selectedWordIds.isNotEmpty()) {
-                                onApplyStyleToSelected(transform)
-                            } else {
-                                onUpdateGlobalStyle(transform)
-                            }
-                        },
+                        onToggleScope = { },
+                        onUpdateStyle = { transform -> onUpdateGlobalStyle(transform) },
                         onImportFont = onUploadFont,
                         onDeleteFont = onDeleteFont,
                         onBeginBoxResize = onBeginBoxDrag,
@@ -859,11 +856,10 @@ fun EditorScreen(
                             }
                         },
                         onOpenColorPicker = { target, st ->
-                            val isSel = applyStyleToSelectedOnly && selectedWordIds.isNotEmpty()
                             activeColorPicker = ActiveColorPickerState(
                                 target = target,
                                 isGlow = false,
-                                isSelectedOnly = isSel,
+                                isSelectedOnly = false,
                                 initialHex = when (target) {
                                     ColorTarget.TEXT -> st.gradientStart ?: st.textColor
                                     ColorTarget.OUTLINE -> st.outlineColor
@@ -876,12 +872,11 @@ fun EditorScreen(
                             )
                         },
                         onOpenGlowColorPicker = {
-                            val isSel = applyStyleToSelectedOnly && selectedWordIds.isNotEmpty()
-                            val st = effectiveEditStyle
+                            val st = project.globalStyle
                             activeColorPicker = ActiveColorPickerState(
                                 target = ColorTarget.TEXT,
                                 isGlow = true,
-                                isSelectedOnly = isSel,
+                                isSelectedOnly = false,
                                 initialHex = st.glowColor ?: st.gradientStart ?: st.textColor,
                                 gradientStart = null,
                                 gradientEnd = null,
@@ -1020,6 +1015,8 @@ fun EditorScreen(
             onStartExport = onStartExport,
             onCancelExport = onCancelExport,
             onShare = onShareExport,
+            onOpenExport = onOpenExport,
+            onRetrySaveToGallery = onRetrySaveToGallery,
             onDismiss = {
                 onResetExportState()
                 showExportSheet = false

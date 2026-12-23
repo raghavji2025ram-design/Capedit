@@ -357,6 +357,8 @@ class MainActivity : ComponentActivity() {
                                 onCancelExport = viewModel::cancelExport,
                                 onResetExportState = viewModel::resetExportState,
                                 onShareExport = viewModel::shareExportResult,
+                                onOpenExport = viewModel::openExportResult,
+                                onRetrySaveToGallery = viewModel::retrySaveExportToGallery,
                                 onDurationDetected = viewModel::syncProjectDurationIfNeeded
                             )
                         }

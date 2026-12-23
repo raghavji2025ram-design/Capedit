@@ -64,7 +64,7 @@ enum class EditorMode {
 
 enum class ExportFormat(val label: String, val detail: String, val extension: String) {
     BURNED_MP4("Video with captions", "Original quality & FPS MP4 with audio", "mp4"),
-    TRANSPARENT_PNG_ZIP("Transparent overlay", "1080×1920 RGBA PNG sequence (.zip)", "zip"),
+    TRANSPARENT_PNG_ZIP("Transparent overlay", "Original resolution RGBA PNG sequence (.zip)", "zip"),
     SRT("SRT subtitles", "Standard plain-text subtitle file", "srt"),
     ASS("ASS styled subtitles", "Per-word color, font & animation tags", "ass")
 }

@@ -16,10 +16,12 @@ import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
 import android.media.MediaMuxer
+import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import android.util.Log
 import androidx.core.content.FileProvider
 import com.example.data.model.CaptionAnimation
 import com.example.data.model.ExportFormat
@@ -29,9 +31,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.nio.ByteBuffer
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
@@ -40,8 +45,21 @@ data class ExportResult(
     val file: File,
     val shareUri: Uri,
     val mimeType: String,
-    val galleryMessage: String
+    val galleryMessage: String,
+    val savedToGallery: Boolean = true,
+    val savedUri: Uri? = null,
+    val fileSizeBytes: Long = 0L,
+    val saveError: String? = null
 )
+
+private data class GallerySaveOutcome(
+    val saved: Boolean,
+    val uri: Uri?,
+    val message: String,
+    val error: String? = null
+)
+
+private const val EXPORTER_TAG = "CaptionExporter"
 
 object CaptionExporter {
 
@@ -206,48 +224,138 @@ object CaptionExporter {
         runCatching {
             val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
             val safeTitle = project.title.replace(Regex("[^a-zA-Z0-9_-]"), "_").ifEmpty { "capedit" }
+            val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
 
             when (format) {
                 ExportFormat.SRT -> {
                     onProgress(0.4f, "Generating SRT subtitles…")
-                    val file = File(exportDir, "${safeTitle}.srt")
+                    val file = File(exportDir, "${safeTitle}_${stamp}.srt")
                     file.writeText(buildSrt(project), Charsets.UTF_8)
-                    val savedMsg = saveFileToDownloads(context, file, "application/x-subrip")
-                    onProgress(1f, "SRT ready")
-                    ExportResult(file, fileToShareUri(context, file), "application/x-subrip", savedMsg)
+                    val outcome = saveFileToDownloads(context, file, "application/x-subrip")
+                    onProgress(1f, outcome.message)
+                    ExportResult(
+                        file = file,
+                        shareUri = fileToShareUri(context, file),
+                        mimeType = "application/x-subrip",
+                        galleryMessage = outcome.message,
+                        savedToGallery = outcome.saved,
+                        savedUri = outcome.uri,
+                        fileSizeBytes = file.length(),
+                        saveError = outcome.error
+                    )
                 }
 
                 ExportFormat.ASS -> {
                     onProgress(0.4f, "Generating styled ASS subtitles…")
-                    val file = File(exportDir, "${safeTitle}.ass")
+                    val file = File(exportDir, "${safeTitle}_${stamp}.ass")
                     file.writeText(buildAss(project), Charsets.UTF_8)
-                    val savedMsg = saveFileToDownloads(context, file, "text/x-ass")
-                    onProgress(1f, "ASS ready")
-                    ExportResult(file, fileToShareUri(context, file), "text/plain", savedMsg)
+                    val outcome = saveFileToDownloads(context, file, "text/x-ass")
+                    onProgress(1f, outcome.message)
+                    ExportResult(
+                        file = file,
+                        shareUri = fileToShareUri(context, file),
+                        mimeType = "text/plain",
+                        galleryMessage = outcome.message,
+                        savedToGallery = outcome.saved,
+                        savedUri = outcome.uri,
+                        fileSizeBytes = file.length(),
+                        saveError = outcome.error
+                    )
                 }
 
                 ExportFormat.TRANSPARENT_PNG_ZIP -> {
-                    val file = exportTransparentPngZip(context, project, exportDir, safeTitle, onProgress)
-                    val savedMsg = saveFileToDownloads(context, file, "application/zip")
-                    ExportResult(file, fileToShareUri(context, file), "application/zip", savedMsg)
+                    val file = exportTransparentPngZip(context, project, exportDir, "${safeTitle}_${stamp}", onProgress)
+                    val outcome = saveFileToDownloads(context, file, "application/zip")
+                    onProgress(1f, outcome.message)
+                    ExportResult(
+                        file = file,
+                        shareUri = fileToShareUri(context, file),
+                        mimeType = "application/zip",
+                        galleryMessage = outcome.message,
+                        savedToGallery = outcome.saved,
+                        savedUri = outcome.uri,
+                        fileSizeBytes = file.length(),
+                        saveError = outcome.error
+                    )
                 }
 
                 ExportFormat.BURNED_MP4 -> {
-                    val file = exportBurnedInMp4(context, project, exportDir, safeTitle, onProgress)
-                    val savedMsg = saveVideoToGallery(context, file)
-                    ExportResult(file, fileToShareUri(context, file), "video/mp4", savedMsg)
+                    val specs = if (project.videoPath.isNotBlank() && File(project.videoPath).exists()) {
+                        probeVideoSpecs(project.videoPath, project.durationMs)
+                    } else {
+                        error("Source video file is missing. Re-import the video and try again.")
+                    }
+                    val file = exportBurnedInMp4(context, project, exportDir, "${safeTitle}_${stamp}", specs, onProgress)
+                    onProgress(0.98f, "Saving video to Gallery…")
+                    val outcome = saveVideoToGallery(
+                        context = context,
+                        file = file,
+                        durationMs = specs.durationMs,
+                        width = specs.displayWidth,
+                        height = specs.displayHeight
+                    )
+                    onProgress(1f, outcome.message)
+                    ExportResult(
+                        file = file,
+                        shareUri = fileToShareUri(context, file),
+                        mimeType = "video/mp4",
+                        galleryMessage = outcome.message,
+                        savedToGallery = outcome.saved,
+                        savedUri = outcome.uri,
+                        fileSizeBytes = file.length(),
+                        saveError = outcome.error
+                    )
                 }
             }
         }
     }
 
+    suspend fun retrySaveToGallery(context: Context, result: ExportResult): ExportResult =
+        withContext(Dispatchers.IO) {
+            val outcome = if (result.mimeType == "video/mp4") {
+                val retriever = MediaMetadataRetriever()
+                var dur = 0L
+                var w = 0
+                var h = 0
+                runCatching {
+                    retriever.setDataSource(result.file.absolutePath)
+                    dur = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                    w = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
+                    h = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
+                }
+                runCatching { retriever.release() }
+                saveVideoToGallery(context, result.file, dur, w, h)
+            } else {
+                saveFileToDownloads(context, result.file, result.mimeType)
+            }
+            result.copy(
+                galleryMessage = outcome.message,
+                savedToGallery = outcome.saved,
+                savedUri = outcome.uri ?: result.savedUri,
+                fileSizeBytes = result.file.length(),
+                saveError = outcome.error
+            )
+        }
+
     fun openShareSheet(context: Context, result: ExportResult) {
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = result.mimeType
-            putExtra(Intent.EXTRA_STREAM, result.shareUri)
+            putExtra(Intent.EXTRA_STREAM, result.savedUri ?: result.shareUri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         val chooser = Intent.createChooser(intent, "Share CapEdit export").apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(chooser)
+    }
+
+    fun openInGallery(context: Context, result: ExportResult) {
+        val targetUri = result.savedUri ?: result.shareUri
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(targetUri, result.mimeType)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val chooser = Intent.createChooser(intent, "Open exported file").apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         context.startActivity(chooser)
@@ -643,12 +751,12 @@ object CaptionExporter {
         project: Project,
         exportDir: File,
         safeTitle: String,
+        specs: SourceVideoSpecs,
         onProgress: (Float, String) -> Unit
     ): File {
         val outFile = File(exportDir, "${safeTitle}_captioned.mp4")
         if (outFile.exists()) outFile.delete()
 
-        val specs = probeVideoSpecs(project.videoPath, project.durationMs)
         val fps = specs.fps
         val encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
         val (outW, outH) = resolveSupportedEncoderSize(encoder, specs.displayWidth, specs.displayHeight)
@@ -673,6 +781,8 @@ object CaptionExporter {
         var audioTrackOut = -1
         var audioTrackIn = -1
         var muxerStarted = false
+        var videoSamplesWritten = 0
+        var muxerStopError: Throwable? = null
 
         val frameBitmap = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
         val frameCanvas = Canvas(frameBitmap)
@@ -733,6 +843,7 @@ object CaptionExporter {
                                 lastVideoPtsUs = safePts
                                 bufferInfo.presentationTimeUs = safePts
                                 muxer.writeSampleData(videoTrackIndex, outBuf, bufferInfo)
+                                videoSamplesWritten++
                             }
                             encoder.releaseOutputBuffer(status, false)
                             if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) break
@@ -848,7 +959,13 @@ object CaptionExporter {
                 var lastAudioPtsUs = -1L
                 val maxDurationUs = specs.durationMs * 1000L + 250_000L
                 while (true) {
-                    val size = audioExtractor.readSampleData(buf, 0)
+                    buf.clear()
+                    val size = try {
+                        audioExtractor.readSampleData(buf, 0)
+                    } catch (e: IllegalArgumentException) {
+                        Log.w(EXPORTER_TAG, "Skipping oversized audio packet", e)
+                        break
+                    }
                     if (size < 0) break
                     val rawPts = audioExtractor.sampleTime.coerceAtLeast(0L)
                     if (rawPts > maxDurationUs) break
@@ -860,12 +977,13 @@ object CaptionExporter {
                     info.flags = if ((audioExtractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC) != 0) {
                         MediaCodec.BUFFER_FLAG_KEY_FRAME
                     } else 0
-                    muxer.writeSampleData(audioTrackOut, buf, info)
+                    runCatching { muxer.writeSampleData(audioTrackOut, buf, info) }
+                        .onFailure { Log.w(EXPORTER_TAG, "Audio mux sample skipped", it) }
                     audioExtractor.advance()
                 }
             }
 
-            onProgress(1f, "Export complete (${outW}×${outH} • ${fps}fps)")
+            onProgress(0.97f, "Finalizing MP4 (${outW}×${outH} • ${fps}fps)…")
         } finally {
             fallbackFrame?.recycle()
             frameBitmap.recycle()
@@ -873,9 +991,29 @@ object CaptionExporter {
             runCatching { fallbackRetriever?.release() }
             runCatching { encoder.stop() }
             runCatching { encoder.release() }
-            if (muxerStarted) runCatching { muxer.stop() }
+            if (muxerStarted) {
+                try {
+                    muxer.stop()
+                } catch (t: Throwable) {
+                    muxerStopError = t
+                    Log.e(EXPORTER_TAG, "MediaMuxer stop failed", t)
+                }
+            }
             runCatching { muxer.release() }
             runCatching { audioExtractor.release() }
+        }
+
+        if (!muxerStarted || videoSamplesWritten == 0) {
+            outFile.delete()
+            error("Video encoder produced no frames. Please try again.")
+        }
+        muxerStopError?.let { err ->
+            outFile.delete()
+            throw IllegalStateException("Could not finalize MP4 file: ${err.localizedMessage ?: "muxer error"}", err)
+        }
+        if (!outFile.exists() || outFile.length() < 1024L) {
+            outFile.delete()
+            error("Exported MP4 file was empty. Please try again.")
         }
 
         return outFile
@@ -1019,55 +1157,264 @@ object CaptionExporter {
         }
     }
 
-    private fun saveVideoToGallery(context: Context, file: File): String {
-        return try {
-            val values = ContentValues().apply {
-                put(MediaStore.Video.Media.DISPLAY_NAME, file.name)
-                put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/CapEdit")
-                    put(MediaStore.Video.Media.IS_PENDING, 1)
+    private fun saveVideoToGallery(
+        context: Context,
+        file: File,
+        durationMs: Long,
+        width: Int,
+        height: Int
+    ): GallerySaveOutcome {
+        if (!file.exists() || file.length() <= 0L) {
+            return GallerySaveOutcome(
+                saved = false,
+                uri = null,
+                message = "Export file is missing or empty",
+                error = "The rendered video file was empty (0 bytes)."
+            )
+        }
+
+        val expectedBytes = file.length()
+        val nowMs = System.currentTimeMillis()
+        val nowSec = nowMs / 1000L
+        val displayName = file.name
+        val title = file.nameWithoutExtension
+        val resolver = context.contentResolver
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val collection = MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+            val candidateDirs = listOf(
+                "${Environment.DIRECTORY_MOVIES}/CapEdit",
+                "${Environment.DIRECTORY_DCIM}/CapEdit",
+                Environment.DIRECTORY_MOVIES
+            )
+            var lastError: Throwable? = null
+            for (relDir in candidateDirs) {
+                var insertedUri: Uri? = null
+                try {
+                    val values = ContentValues().apply {
+                        put(MediaStore.Video.Media.TITLE, title)
+                        put(MediaStore.Video.Media.DISPLAY_NAME, displayName)
+                        put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+                        put(MediaStore.Video.Media.RELATIVE_PATH, relDir)
+                        put(MediaStore.Video.Media.DATE_ADDED, nowSec)
+                        put(MediaStore.Video.Media.DATE_MODIFIED, nowSec)
+                        put(MediaStore.Video.Media.DATE_TAKEN, nowMs)
+                        put(MediaStore.Video.Media.SIZE, expectedBytes)
+                        if (durationMs > 0L) put(MediaStore.Video.Media.DURATION, durationMs)
+                        if (width > 0) put(MediaStore.Video.Media.WIDTH, width)
+                        if (height > 0) put(MediaStore.Video.Media.HEIGHT, height)
+                        put(MediaStore.Video.Media.IS_PENDING, 1)
+                    }
+                    insertedUri = resolver.insert(collection, values)
+                        ?: error("MediaStore returned null URI for $relDir")
+
+                    val outStream = resolver.openOutputStream(insertedUri, "w")
+                        ?: error("Could not open output stream for Gallery URI")
+
+                    var copied = 0L
+                    outStream.use { rawOut ->
+                        BufferedOutputStream(rawOut, 64 * 1024).use { out ->
+                            file.inputStream().use { inp ->
+                                val buffer = ByteArray(64 * 1024)
+                                while (true) {
+                                    val read = inp.read(buffer)
+                                    if (read <= 0) break
+                                    out.write(buffer, 0, read)
+                                    copied += read
+                                }
+                            }
+                            out.flush()
+                        }
+                    }
+
+                    if (copied != expectedBytes || copied <= 0L) {
+                        error("Incomplete copy to Gallery ($copied / $expectedBytes bytes)")
+                    }
+
+                    val finalizeValues = ContentValues().apply {
+                        put(MediaStore.Video.Media.IS_PENDING, 0)
+                        put(MediaStore.Video.Media.SIZE, copied)
+                        put(MediaStore.Video.Media.DATE_MODIFIED, System.currentTimeMillis() / 1000L)
+                    }
+                    val updated = resolver.update(insertedUri, finalizeValues, null, null)
+                    if (updated <= 0) {
+                        error("Could not finalize Gallery entry")
+                    }
+
+                    // Nudge MediaScanner (important for Samsung Gallery & Google Photos instant refresh)
+                    triggerMediaScanForUri(context, insertedUri, "video/mp4")
+
+                    return GallerySaveOutcome(
+                        saved = true,
+                        uri = insertedUri,
+                        message = "Saved to Gallery › $relDir"
+                    )
+                } catch (t: Throwable) {
+                    lastError = t
+                    Log.e(EXPORTER_TAG, "Failed saving video to $relDir", t)
+                    insertedUri?.let { orphan ->
+                        runCatching { resolver.delete(orphan, null, null) }
+                    }
                 }
             }
-            val uri = context.contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
-                ?: return "Ready to share"
-            context.contentResolver.openOutputStream(uri)?.use { out ->
-                file.inputStream().use { inp -> inp.copyTo(out) }
+            return GallerySaveOutcome(
+                saved = false,
+                uri = null,
+                message = "Saved in app only (Gallery save failed)",
+                error = lastError?.localizedMessage ?: "Could not save video to Gallery."
+            )
+        } else {
+            return try {
+                @Suppress("DEPRECATION")
+                val moviesDir = File(
+                    Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES),
+                    "CapEdit"
+                ).apply { mkdirs() }
+                val dest = File(moviesDir, displayName)
+                file.inputStream().use { inp ->
+                    BufferedOutputStream(FileOutputStream(dest), 64 * 1024).use { out ->
+                        inp.copyTo(out)
+                        out.flush()
+                    }
+                }
+                if (!dest.exists() || dest.length() != expectedBytes) {
+                    error("Failed copying video to Movies/CapEdit")
+                }
+                MediaScannerConnection.scanFile(
+                    context,
+                    arrayOf(dest.absolutePath),
+                    arrayOf("video/mp4"),
+                    null
+                )
+                GallerySaveOutcome(
+                    saved = true,
+                    uri = fileToShareUri(context, dest),
+                    message = "Saved to Gallery › Movies/CapEdit"
+                )
+            } catch (t: Throwable) {
+                Log.e(EXPORTER_TAG, "Legacy Gallery save failed", t)
+                GallerySaveOutcome(
+                    saved = false,
+                    uri = null,
+                    message = "Saved in app only (Gallery save failed)",
+                    error = t.localizedMessage ?: "Storage permission needed to save to Gallery."
+                )
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                values.clear()
-                values.put(MediaStore.Video.Media.IS_PENDING, 0)
-                context.contentResolver.update(uri, values, null, null)
-            }
-            "Saved to Gallery › Movies/CapEdit"
-        } catch (_: Throwable) {
-            "Ready to share"
         }
     }
 
-    private fun saveFileToDownloads(context: Context, file: File, mimeType: String): String {
-        return try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+    private fun triggerMediaScanForUri(context: Context, uri: Uri, mimeType: String) {
+        runCatching {
+            val realPath = context.contentResolver.query(
+                uri,
+                arrayOf(MediaStore.MediaColumns.DATA),
+                null,
+                null,
+                null
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) cursor.getString(0) else null
+            }
+            if (!realPath.isNullOrBlank()) {
+                MediaScannerConnection.scanFile(
+                    context,
+                    arrayOf(realPath),
+                    arrayOf(mimeType),
+                    null
+                )
+            }
+        }
+    }
+
+    private fun saveFileToDownloads(context: Context, file: File, mimeType: String): GallerySaveOutcome {
+        if (!file.exists() || file.length() <= 0L) {
+            return GallerySaveOutcome(
+                saved = false,
+                uri = null,
+                message = "Export file is missing or empty",
+                error = "The exported file was empty."
+            )
+        }
+        val expectedBytes = file.length()
+        val nowSec = System.currentTimeMillis() / 1000L
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            var insertedUri: Uri? = null
+            try {
                 val values = ContentValues().apply {
                     put(MediaStore.Downloads.DISPLAY_NAME, file.name)
                     put(MediaStore.Downloads.MIME_TYPE, mimeType)
                     put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/CapEdit")
+                    put(MediaStore.Downloads.SIZE, expectedBytes)
+                    put(MediaStore.Downloads.DATE_ADDED, nowSec)
+                    put(MediaStore.Downloads.DATE_MODIFIED, nowSec)
                     put(MediaStore.Downloads.IS_PENDING, 1)
                 }
-                val uri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-                    ?: return "Ready to share"
-                context.contentResolver.openOutputStream(uri)?.use { out ->
-                    file.inputStream().use { inp -> inp.copyTo(out) }
+                val resolver = context.contentResolver
+                insertedUri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                    ?: error("MediaStore returned null URI for Downloads/CapEdit")
+                val outStream = resolver.openOutputStream(insertedUri, "w")
+                    ?: error("Could not open Downloads output stream")
+                var copied = 0L
+                outStream.use { rawOut ->
+                    BufferedOutputStream(rawOut, 32 * 1024).use { out ->
+                        file.inputStream().use { inp ->
+                            val buf = ByteArray(32 * 1024)
+                            while (true) {
+                                val r = inp.read(buf)
+                                if (r <= 0) break
+                                out.write(buf, 0, r)
+                                copied += r
+                            }
+                        }
+                        out.flush()
+                    }
                 }
-                values.clear()
-                values.put(MediaStore.Downloads.IS_PENDING, 0)
-                context.contentResolver.update(uri, values, null, null)
-                "Saved to Downloads/CapEdit"
-            } else {
-                "Ready to share"
+                if (copied != expectedBytes || copied <= 0L) {
+                    error("Incomplete copy to Downloads ($copied / $expectedBytes bytes)")
+                }
+                val finalizeValues = ContentValues().apply {
+                    put(MediaStore.Downloads.IS_PENDING, 0)
+                    put(MediaStore.Downloads.SIZE, copied)
+                }
+                resolver.update(insertedUri, finalizeValues, null, null)
+                triggerMediaScanForUri(context, insertedUri, mimeType)
+                GallerySaveOutcome(
+                    saved = true,
+                    uri = insertedUri,
+                    message = "Saved to Downloads/CapEdit"
+                )
+            } catch (t: Throwable) {
+                Log.e(EXPORTER_TAG, "Failed saving file to Downloads", t)
+                insertedUri?.let { runCatching { context.contentResolver.delete(it, null, null) } }
+                GallerySaveOutcome(
+                    saved = false,
+                    uri = null,
+                    message = "Saved in app only (Downloads save failed)",
+                    error = t.localizedMessage ?: "Could not save file to Downloads."
+                )
             }
-        } catch (_: Throwable) {
-            "Ready to share"
+        } else {
+            try {
+                @Suppress("DEPRECATION")
+                val dlDir = File(
+                    Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                    "CapEdit"
+                ).apply { mkdirs() }
+                val dest = File(dlDir, file.name)
+                file.copyTo(dest, overwrite = true)
+                MediaScannerConnection.scanFile(context, arrayOf(dest.absolutePath), arrayOf(mimeType), null)
+                GallerySaveOutcome(
+                    saved = true,
+                    uri = fileToShareUri(context, dest),
+                    message = "Saved to Downloads/CapEdit"
+                )
+            } catch (t: Throwable) {
+                GallerySaveOutcome(
+                    saved = false,
+                    uri = null,
+                    message = "Saved in app only (Downloads save failed)",
+                    error = t.localizedMessage ?: "Storage permission needed to save to Downloads."
+                )
+            }
         }
     }
 

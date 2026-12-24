@@ -38,7 +38,9 @@ import com.example.media.AudioExtractor
 import com.example.media.CaptionExporter
 import com.example.media.ExportForegroundService
 import com.example.media.ExportResult
+import com.example.media.ExternalAiApp
 import com.example.media.FontManager
+import com.example.media.SmartShareHelper
 import com.example.media.SrtParser
 import com.example.media.VideoMetadata
 import kotlinx.coroutines.CancellationException
@@ -82,6 +84,7 @@ data class TranscriptionUiState(
     val progress: Float = 0f,
     val error: String? = null,
     val projectTitle: String = "",
+    val durationMs: Long = 0L,
     val options: TranscriptionOptions = TranscriptionOptions()
 )
 
@@ -99,6 +102,17 @@ data class BackupUiState(
     val lastExportedUri: Uri? = null,
     val statusMessage: String? = null,
     val isError: Boolean = false
+)
+
+data class SmartShareUiState(
+    val isSheetVisible: Boolean = false,
+    val isForPendingImport: Boolean = false,
+    val isPreparingShare: Boolean = false,
+    val shareStatusMessage: String? = null,
+    val awaitingReturnFromShare: Boolean = false,
+    val detectedClipboardSrt: String? = null,
+    val detectedClipboardCueCount: Int = 0,
+    val showClipboardAutoBanner: Boolean = false
 )
 
 class CapEditViewModel(application: Application) : AndroidViewModel(application) {
@@ -120,6 +134,12 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
 
     private val _backupState = MutableStateFlow(BackupUiState())
     val backupState: StateFlow<BackupUiState> = _backupState.asStateFlow()
+
+    private val _smartShareState = MutableStateFlow(SmartShareUiState())
+    val smartShareState: StateFlow<SmartShareUiState> = _smartShareState.asStateFlow()
+
+    private var lastHandledClipboardHash: Int? = null
+    private var lastCopiedPromptHash: Int? = null
 
     private val _screen = MutableStateFlow<AppScreen>(AppScreen.Home)
     val screen: StateFlow<AppScreen> = _screen.asStateFlow()
@@ -231,6 +251,13 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
 
     fun dismissPendingImport() {
         _pendingImport.value = null
+        _smartShareState.update {
+            it.copy(
+                isForPendingImport = false,
+                awaitingReturnFromShare = false,
+                isPreparingShare = false
+            )
+        }
     }
 
     fun updatePendingOptions(transform: (TranscriptionOptions) -> TranscriptionOptions) {
@@ -283,20 +310,17 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
         val detectedGlobalStyle: Style? = null
     )
 
-    private fun parseSubtitleUri(
-        uri: Uri,
+    private fun parseSubtitleContent(
+        rawContent: String,
+        fileName: String?,
         maxDurationMs: Long,
         baseStyle: Style,
         defaultAnimation: CaptionAnimation
     ): ParsedSubtitleBundle {
-        val fileName = readDisplayName(uri)
-        val raw = context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use {
-            it.readText()
-        } ?: error("Could not read subtitle file.")
-
-        return if (AssParser.isAssFormat(raw, fileName)) {
+        val cleanedRaw = SmartShareHelper.extractSubtitleBlock(rawContent)
+        return if (AssParser.isAssFormat(cleanedRaw, fileName)) {
             val ass = AssParser.parse(
-                rawContent = raw,
+                rawContent = cleanedRaw,
                 maxDurationMs = maxDurationMs,
                 baseStyle = baseStyle,
                 defaultAnimation = defaultAnimation
@@ -310,7 +334,7 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
             )
         } else {
             val srt = SrtParser.parse(
-                rawContent = raw,
+                rawContent = cleanedRaw,
                 maxDurationMs = maxDurationMs,
                 baseStyle = baseStyle,
                 defaultAnimation = defaultAnimation
@@ -321,6 +345,364 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
                 isAss = false
             )
         }
+    }
+
+    private fun parseSubtitleUri(
+        uri: Uri,
+        maxDurationMs: Long,
+        baseStyle: Style,
+        defaultAnimation: CaptionAnimation
+    ): ParsedSubtitleBundle {
+        val fileName = readDisplayName(uri)
+        val raw = context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use {
+            it.readText()
+        } ?: error("Could not read subtitle file.")
+
+        return parseSubtitleContent(
+            rawContent = raw,
+            fileName = fileName,
+            maxDurationMs = maxDurationMs,
+            baseStyle = baseStyle,
+            defaultAnimation = defaultAnimation
+        )
+    }
+
+    fun openSmartShareForPendingImport() {
+        if (_pendingImport.value == null) return
+        _smartShareState.update {
+            it.copy(
+                isSheetVisible = true,
+                isForPendingImport = true,
+                shareStatusMessage = null
+            )
+        }
+        refreshClipboardSubtitleOffer(showGlobalBanner = false)
+    }
+
+    fun openSmartShareForCurrentProject() {
+        val hasTarget = _currentProject.value != null || activeVideoMetaForRetry != null
+        if (!hasTarget) return
+        _isPlaying.value = false
+        _smartShareState.update {
+            it.copy(
+                isSheetVisible = true,
+                isForPendingImport = _currentProject.value == null && activeVideoMetaForRetry != null,
+                shareStatusMessage = null
+            )
+        }
+        refreshClipboardSubtitleOffer(showGlobalBanner = false)
+    }
+
+    fun openSmartShareFromFailureScreen() {
+        if (activeExistingProjectForRetranscribe != null || activeVideoMetaForRetry != null) {
+            _smartShareState.update {
+                it.copy(
+                    isSheetVisible = true,
+                    isForPendingImport = activeExistingProjectForRetranscribe == null,
+                    shareStatusMessage = null
+                )
+            }
+            refreshClipboardSubtitleOffer(showGlobalBanner = false)
+        }
+    }
+
+    fun dismissSmartShareSheet() {
+        _smartShareState.update {
+            it.copy(
+                isSheetVisible = false,
+                isPreparingShare = false
+            )
+        }
+    }
+
+    fun dismissClipboardAutoBanner() {
+        val currentHash = _smartShareState.value.detectedClipboardSrt?.hashCode()
+        if (currentHash != null) {
+            lastHandledClipboardHash = currentHash
+        }
+        _smartShareState.update {
+            it.copy(showClipboardAutoBanner = false)
+        }
+    }
+
+    fun copySmartSharePromptOnly(options: TranscriptionOptions) {
+        val durationMs = activeSmartShareDurationMs()
+        val prompt = SmartShareHelper.buildSrtPrompt(
+            language = options.language,
+            pacing = options.pacing,
+            durationMs = durationMs,
+            contextHint = options.contextHint
+        )
+        val ok = SmartShareHelper.copyTextToClipboard(context, "CapEdit SRT Prompt", prompt)
+        if (ok) {
+            lastCopiedPromptHash = prompt.hashCode()
+            _smartShareState.update {
+                it.copy(shareStatusMessage = "Prompt copied! Paste it into Gemini, ChatGPT or Claude.")
+            }
+            _toastMessage.value = "SRT prompt copied"
+        } else {
+            _toastMessage.value = "Could not access clipboard."
+        }
+    }
+
+    fun shareClipToExternalAi(
+        activityContext: android.content.Context,
+        targetApp: ExternalAiApp?,
+        sendVideoInstead: Boolean,
+        options: TranscriptionOptions
+    ) {
+        val target = resolveSmartShareTarget() ?: run {
+            _toastMessage.value = "No video selected to share."
+            return
+        }
+        val (videoPath, durationMs, title) = target
+        if (_smartShareState.value.isPreparingShare) return
+
+        viewModelScope.launch {
+            _smartShareState.update {
+                it.copy(
+                    isPreparingShare = true,
+                    shareStatusMessage = if (sendVideoInstead) "Preparing video clip…" else "Extracting audio clip…"
+                )
+            }
+
+            val prompt = SmartShareHelper.buildSrtPrompt(
+                language = options.language,
+                pacing = options.pacing,
+                durationMs = durationMs,
+                contextHint = options.contextHint
+            )
+
+            val mediaResult: Result<Pair<File, String>> = if (sendVideoInstead) {
+                val videoFile = File(videoPath)
+                if (videoFile.exists()) {
+                    Result.success(videoFile to "video/mp4")
+                } else {
+                    Result.failure(IllegalStateException("Video file is missing from app storage."))
+                }
+            } else {
+                AudioExtractor.extractSingleAudioFile(
+                    context = context,
+                    videoPath = videoPath,
+                    totalDurationMs = durationMs,
+                    baseName = title
+                )
+            }
+
+            mediaResult.onSuccess { (file, mimeType) ->
+                lastCopiedPromptHash = prompt.hashCode()
+                val launched = SmartShareHelper.shareMediaWithPrompt(
+                    context = activityContext,
+                    file = file,
+                    mimeType = mimeType,
+                    prompt = prompt,
+                    targetApp = targetApp
+                )
+                val appLabel = targetApp?.displayName ?: "your AI app"
+                _smartShareState.update {
+                    it.copy(
+                        isPreparingShare = false,
+                        awaitingReturnFromShare = launched,
+                        shareStatusMessage = if (launched) {
+                            "Prompt copied! Paste & send in $appLabel, copy the SRT reply, then return here."
+                        } else {
+                            "Could not open share sheet. Try copying the prompt manually."
+                        }
+                    )
+                }
+                if (launched) {
+                    _toastMessage.value = "Prompt copied — paste & send in $appLabel"
+                }
+            }.onFailure { err ->
+                _smartShareState.update {
+                    it.copy(
+                        isPreparingShare = false,
+                        shareStatusMessage = err.localizedMessage ?: "Could not prepare clip. Try Video (.mp4) mode."
+                    )
+                }
+            }
+        }
+    }
+
+    fun onAppRegainedFocus() {
+        val hasActiveContext = _pendingImport.value != null ||
+            _currentProject.value != null ||
+            _screen.value == AppScreen.Processing
+        if (!hasActiveContext) return
+        val shouldShowBanner = _smartShareState.value.awaitingReturnFromShare || _smartShareState.value.isSheetVisible
+        refreshClipboardSubtitleOffer(showGlobalBanner = shouldShowBanner || hasActiveContext)
+    }
+
+    fun refreshClipboardSubtitleOffer(showGlobalBanner: Boolean = false) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val clipText = SmartShareHelper.readClipboardText(context) ?: return@launch
+            val clipHash = clipText.hashCode()
+            if (clipHash == lastCopiedPromptHash) return@launch
+            if (!SmartShareHelper.looksLikeSubtitleText(clipText)) return@launch
+
+            val cueCount = SmartShareHelper.countDetectedCues(clipText)
+            if (cueCount <= 0) return@launch
+
+            val isAlreadyDismissed = (clipHash == lastHandledClipboardHash)
+            _smartShareState.update {
+                it.copy(
+                    detectedClipboardSrt = clipText,
+                    detectedClipboardCueCount = cueCount,
+                    showClipboardAutoBanner = showGlobalBanner && !isAlreadyDismissed && !it.isSheetVisible
+                )
+            }
+        }
+    }
+
+    fun applySmartShareSubtitleText(rawText: String) {
+        val trimmed = rawText.trim()
+        if (trimmed.isEmpty()) {
+            _toastMessage.value = "Paste an SRT or ASS reply first."
+            return
+        }
+
+        val currentProj = _currentProject.value
+        val pending = _pendingImport.value
+        val retryExisting = activeExistingProjectForRetranscribe
+        val retryMeta = activeVideoMetaForRetry
+        val isFromPendingOrFailure = (_smartShareState.value.isForPendingImport && (pending != null || _screen.value == AppScreen.Processing)) ||
+            (currentProj == null && (pending != null || retryMeta != null))
+
+        viewModelScope.launch {
+            val durationMs = when {
+                !isFromPendingOrFailure && currentProj != null -> currentProj.durationMs
+                pending != null -> pending.metadata.durationMs
+                retryExisting != null -> retryExisting.durationMs
+                retryMeta != null -> retryMeta.durationMs
+                else -> Long.MAX_VALUE
+            }
+            val baseStyle = if (!isFromPendingOrFailure && currentProj != null) {
+                currentProj.globalStyle
+            } else {
+                retryExisting?.globalStyle ?: Style()
+            }
+            val defaultAnim = if (!isFromPendingOrFailure && currentProj != null) {
+                currentProj.globalStyle.animation ?: CaptionAnimation.SMOOTH_RISE
+            } else {
+                CaptionAnimation.SMOOTH_RISE
+            }
+
+            val res = withContext(Dispatchers.IO) {
+                runCatching {
+                    parseSubtitleContent(
+                        rawContent = trimmed,
+                        fileName = null,
+                        maxDurationMs = durationMs,
+                        baseStyle = baseStyle,
+                        defaultAnimation = defaultAnim
+                    )
+                }
+            }
+
+            res.onSuccess { parsed ->
+                if (parsed.segments.isEmpty()) {
+                    _toastMessage.value = "No valid SRT/ASS captions found. Copy the full code block from the AI reply."
+                    return@onSuccess
+                }
+
+                lastHandledClipboardHash = trimmed.hashCode()
+                _smartShareState.update {
+                    it.copy(
+                        isSheetVisible = false,
+                        isPreparingShare = false,
+                        awaitingReturnFromShare = false,
+                        showClipboardAutoBanner = false,
+                        detectedClipboardSrt = null,
+                        detectedClipboardCueCount = 0,
+                        shareStatusMessage = null
+                    )
+                }
+
+                val label = if (parsed.isAss) "ASS" else "SRT"
+                val fixNote = if (parsed.repairedCount > 0) " (${parsed.repairedCount} timecodes fixed)" else ""
+
+                when {
+                    pending != null && isFromPendingOrFailure -> {
+                        _pendingImport.value = null
+                        val globalStyle = parsed.detectedGlobalStyle
+                            ?: Style(animation = CaptionAnimation.SMOOTH_RISE, animationDurationMs = 380L)
+                        val newProject = Project(
+                            title = pending.metadata.title,
+                            videoPath = pending.metadata.localFile.absolutePath,
+                            durationMs = pending.metadata.durationMs,
+                            language = pending.options.language,
+                            globalStyle = globalStyle,
+                            segments = parsed.segments
+                        )
+                        repository.saveProject(newProject)
+                        openProject(newProject)
+                        seekTo(parsed.segments.first().start)
+                        _toastMessage.value = "Applied ${parsed.segments.size} $label cues$fixNote"
+                    }
+                    retryMeta != null && _screen.value == AppScreen.Processing -> {
+                        transcriptionJob?.cancel()
+                        transcriptionJob = null
+                        val base = retryExisting?.copy(
+                            segments = parsed.segments,
+                            updatedAt = System.currentTimeMillis()
+                        ) ?: Project(
+                            title = retryMeta.title,
+                            videoPath = retryMeta.localFile.absolutePath,
+                            durationMs = retryMeta.durationMs,
+                            language = _transcriptionState.value.options.language,
+                            globalStyle = parsed.detectedGlobalStyle
+                                ?: Style(animation = CaptionAnimation.SMOOTH_RISE, animationDurationMs = 380L),
+                            segments = parsed.segments
+                        )
+                        repository.saveProject(base)
+                        _transcriptionState.value = TranscriptionUiState()
+                        openProject(base)
+                        seekTo(parsed.segments.first().start)
+                        _toastMessage.value = "Applied ${parsed.segments.size} $label cues$fixNote"
+                    }
+                    currentProj != null -> {
+                        pushSnapshotAndApply { proj ->
+                            val updatedGlobal = if (parsed.isAss && parsed.detectedGlobalStyle != null) {
+                                proj.globalStyle.copy(rotationDeg = parsed.detectedGlobalStyle.rotationDeg)
+                            } else proj.globalStyle
+                            proj.copy(
+                                globalStyle = updatedGlobal,
+                                segments = parsed.segments
+                            )
+                        }
+                        _selectedWordIds.value = emptySet()
+                        seekTo(parsed.segments.first().start)
+                        _toastMessage.value = "Applied ${parsed.segments.size} $label cues$fixNote"
+                    }
+                }
+            }.onFailure { err ->
+                _toastMessage.value = err.localizedMessage ?: "Failed to parse subtitle text."
+            }
+        }
+    }
+
+    private fun resolveSmartShareTarget(): Triple<String, Long, String>? {
+        val pending = _pendingImport.value
+        val current = _currentProject.value
+        val retryExisting = activeExistingProjectForRetranscribe
+        val retryMeta = activeVideoMetaForRetry
+        return when {
+            _smartShareState.value.isForPendingImport && pending != null ->
+                Triple(pending.metadata.localFile.absolutePath, pending.metadata.durationMs, pending.metadata.title)
+            current != null ->
+                Triple(current.videoPath, current.durationMs, current.title)
+            pending != null ->
+                Triple(pending.metadata.localFile.absolutePath, pending.metadata.durationMs, pending.metadata.title)
+            retryExisting != null ->
+                Triple(retryExisting.videoPath, retryExisting.durationMs, retryExisting.title)
+            retryMeta != null ->
+                Triple(retryMeta.localFile.absolutePath, retryMeta.durationMs, retryMeta.title)
+            else -> null
+        }
+    }
+
+    private fun activeSmartShareDurationMs(): Long {
+        return resolveSmartShareTarget()?.second ?: 30_000L
     }
 
     fun importSrtForPendingImport(uri: Uri) {
@@ -435,6 +817,7 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
             progress = 0.05f,
             error = null,
             projectTitle = metadata.title,
+            durationMs = metadata.durationMs,
             options = options
         )
 
@@ -543,6 +926,13 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
         _playbackMs.value = 0L
         _isPlaying.value = false
         _isFullscreen.value = false
+        _smartShareState.update {
+            it.copy(
+                isForPendingImport = false,
+                awaitingReturnFromShare = false,
+                showClipboardAutoBanner = false
+            )
+        }
         _screen.value = AppScreen.Editor
     }
 

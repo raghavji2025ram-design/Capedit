@@ -76,6 +76,27 @@ jobs:
           fi
           echo "Temporary debug keystore is ready."
 
+      - name: Decode google-services.json
+        env:
+          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "${GOOGLE_SERVICES_JSON_BASE64:-}" ]; then
+            echo "GOOGLE_SERVICES_JSON_BASE64 secret not set; keeping existing app/google-services.json if present."
+            exit 0
+          fi
+          mkdir -p app
+          TMP_GS="$(mktemp)"
+          printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | tr -d '[:space:]' | base64 --decode > "$TMP_GS"
+          if [ ! -s "$TMP_GS" ]; then
+            echo "ERROR: Decoded google-services.json is empty."
+            rm -f "$TMP_GS"
+            exit 1
+          fi
+          mv "$TMP_GS" app/google-services.json
+          echo "Decoded app/google-services.json from repository secret."
+
       - name: Build debug APK
         shell: bash
         run: |
@@ -211,14 +232,3 @@ jobs:
               } >> "$GITHUB_STEP_SUMMARY"
             fi
           fi
-          - name: Decode google services json
-
-env:
-
-GOOGLE_SERVICES_JSON_BASE64: $
-
-{{ secrets.GOOGLE_SERVICES_JSON_BASE6 4}}
-
-run:
-
-echo $GOOGLE_SERVICES_JSON_BASE64 | base64 --decode > app/google-services.json

@@ -3,6 +3,7 @@ package com.example.ui.screens
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -33,6 +34,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Redo
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.outlined.Animation
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Subtitles
 import androidx.compose.material.icons.rounded.AutoFixHigh
@@ -52,6 +54,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
@@ -206,6 +209,7 @@ fun EditorScreen(
     onClearKeyframes: (segmentId: String) -> Unit = {},
     onPreviewSegment: (Segment?) -> Unit = {},
     onImportSrt: () -> Unit,
+    onOpenSmartShare: () -> Unit = {},
     onAutoHighlight: () -> Unit,
     onRebalanceSegments: () -> Unit,
     onReTranscribe: (TranscriptionOptions) -> Unit,
@@ -758,6 +762,7 @@ fun EditorScreen(
                         selectedWordIds = selectedWordIds,
                         onAddSegment = { addCueDialogVisible = true },
                         onImportSrt = onImportSrt,
+                        onOpenSmartShare = onOpenSmartShare,
                         onFixTimecodes = onRebalanceSegments,
                         onOpenRetranscribe = { retranscribeDialogVisible = true },
                         onAutoHighlight = onAutoHighlight,
@@ -1255,6 +1260,29 @@ fun EditorScreen(
                             unfocusedTextColor = CapTextPrimary
                         )
                     )
+                    OutlinedButton(
+                        onClick = {
+                            retranscribeDialogVisible = false
+                            onOpenSmartShare()
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        border = BorderStroke(1.dp, CapAccentCyan.copy(alpha = 0.7f)),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Icon(
+                            Icons.Outlined.AutoAwesome,
+                            contentDescription = null,
+                            tint = CapAccentCyan,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            "Or use Smart Share AI (Free)",
+                            color = CapAccentCyan,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 12.sp
+                        )
+                    }
                 }
             },
             confirmButton = {

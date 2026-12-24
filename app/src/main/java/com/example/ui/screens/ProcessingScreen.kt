@@ -68,6 +68,7 @@ import com.example.ui.viewmodel.TranscriptionUiState
 fun ProcessingScreen(
     state: TranscriptionUiState,
     onRetry: () -> Unit,
+    onOpenSmartShare: () -> Unit = {},
     onEditManually: () -> Unit,
     onCancel: () -> Unit
 ) {
@@ -185,6 +186,19 @@ fun ProcessingScreen(
                             )
                         }
                     }
+                }
+                Button(
+                    onClick = onOpenSmartShare,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp),
+                    shape = RoundedCornerShape(50),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = CapSelectionYellow,
+                        contentColor = CapBackground
+                    )
+                ) {
+                    Text("Use Gemini / ChatGPT / Claude (Free)", fontWeight = FontWeight.Bold)
                 }
                 Button(
                     onClick = onRetry,

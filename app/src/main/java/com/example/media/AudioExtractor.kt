@@ -190,6 +190,73 @@ object AudioExtractor {
         }
     }
 
+    /**
+     * Extracts the entire video's audio track into ONE shareable file (.m4a AAC stream-copy
+     * with 16kHz mono .wav fallback) for sending to Gemini, ChatGPT, or Claude apps.
+     */
+    suspend fun extractSingleAudioFile(
+        context: Context,
+        videoPath: String,
+        totalDurationMs: Long,
+        baseName: String
+    ): Result<Pair<File, String>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val file = File(videoPath)
+            if (!file.exists()) error("Video file is missing from app storage.")
+
+            val shareDir = File(context.cacheDir, "exports").apply { mkdirs() }
+            // Remove older smart share temp files so cache stays tidy
+            shareDir.listFiles { f -> f.name.startsWith("capedit_share_") }
+                ?.forEach { old -> runCatching { old.delete() } }
+
+            val probe = MediaExtractor()
+            val audioMime: String
+            try {
+                probe.setDataSource(videoPath)
+                var foundMime: String? = null
+                for (i in 0 until probe.trackCount) {
+                    val fmt = probe.getTrackFormat(i)
+                    val m = fmt.getString(MediaFormat.KEY_MIME).orEmpty()
+                    if (m.startsWith("audio/")) {
+                        foundMime = m
+                        break
+                    }
+                }
+                audioMime = foundMime ?: error("This video has no audio track to share.")
+            } finally {
+                runCatching { probe.release() }
+            }
+
+            val safeName = baseName
+                .replace(Regex("[^A-Za-z0-9._-]"), "_")
+                .trim('_')
+                .ifEmpty { "clip" }
+                .take(32)
+            val duration = totalDurationMs.coerceAtLeast(1000L)
+            val canMuxAac = audioMime.contains("mp4a") || audioMime.contains("aac")
+
+            if (canMuxAac) {
+                val m4aFile = File(shareDir, "capedit_share_${safeName}_${System.currentTimeMillis()}.m4a")
+                val ok = runCatching {
+                    extractAacWindow(videoPath, m4aFile, 0L, duration)
+                }.getOrElse { false }
+                if (ok && m4aFile.exists() && m4aFile.length() > 128L) {
+                    return@runCatching m4aFile to "audio/mp4"
+                } else {
+                    m4aFile.delete()
+                }
+            }
+
+            val wavFile = File(shareDir, "capedit_share_${safeName}_${System.currentTimeMillis()}.wav")
+            decodeAudioWindowToWav(videoPath, wavFile, 0L, duration)
+            if (!wavFile.exists() || wavFile.length() <= 44L) {
+                wavFile.delete()
+                error("Could not extract playable audio from this video.")
+            }
+            wavFile to "audio/wav"
+        }
+    }
+
     private fun extractAacWindow(
         videoPath: String,
         outFile: File,
@@ -239,6 +306,7 @@ object AudioExtractor {
             var writtenCount = 0
 
             while (true) {
+                buffer.clear()
                 val sampleSize = extractor.readSampleData(buffer, 0)
                 if (sampleSize < 0) break
                 val rawPtsUs = extractor.sampleTime

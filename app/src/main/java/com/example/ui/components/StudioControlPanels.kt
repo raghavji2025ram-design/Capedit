@@ -133,6 +133,7 @@ fun StudioCaptionsTab(
     selectedWordIds: Set<String>,
     onAddSegment: () -> Unit,
     onImportSrt: () -> Unit,
+    onOpenSmartShare: () -> Unit = {},
     onFixTimecodes: () -> Unit,
     onOpenRetranscribe: () -> Unit,
     onAutoHighlight: () -> Unit,
@@ -167,6 +168,7 @@ fun StudioCaptionsTab(
             QuickStudioPill(Icons.Rounded.AutoFixHigh, "Highlight", CapAccentCyan, onOpenHighlightTab, "open_highlight_tab_button")
             QuickStudioPill(Icons.Outlined.Subtitles, "Import SRT", CapAccentCyan, onImportSrt, "import_srt_editor_button")
             QuickStudioPill(Icons.Outlined.Subtitles, "Import ASS", CapSelectionYellow, onImportSrt, "import_ass_editor_button")
+            QuickStudioPill(Icons.Outlined.AutoAwesome, "Smart AI", CapSelectionYellow, onOpenSmartShare, "smart_share_editor_button")
             QuickStudioPill(Icons.Outlined.Schedule, "Fix timing", CapTextPrimary, onFixTimecodes, "fix_timing_button")
             QuickStudioPill(Icons.Outlined.AutoAwesome, "Auto AI", CapTextPrimary, onOpenRetranscribe, "retranscribe_button")
             if (project.segments.isNotEmpty()) {
@@ -218,6 +220,26 @@ fun StudioCaptionsTab(
                             Spacer(Modifier.width(5.dp))
                             Text("Import .ASS", fontWeight = FontWeight.Bold, fontSize = 12.sp)
                         }
+                    }
+                    OutlinedButton(
+                        onClick = onOpenSmartShare,
+                        border = BorderStroke(1.2.dp, CapSelectionYellow.copy(alpha = 0.75f)),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.testTag("empty_smart_share_button")
+                    ) {
+                        Icon(
+                            Icons.Outlined.AutoAwesome,
+                            contentDescription = null,
+                            tint = CapSelectionYellow,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            "Smart Share (Gemini / ChatGPT / Claude)",
+                            color = CapTextPrimary,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 12.sp
+                        )
                     }
                 }
             }

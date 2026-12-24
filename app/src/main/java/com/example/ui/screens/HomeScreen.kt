@@ -121,6 +121,7 @@ fun HomeScreen(
     onDeleteProject: (Project) -> Unit,
     onUpdatePendingOptions: ((TranscriptionOptions) -> TranscriptionOptions) -> Unit,
     onPickSrtForPending: () -> Unit,
+    onOpenSmartShareForPending: () -> Unit = {},
     onStartAutoCaptions: () -> Unit,
     onSkipCaptions: () -> Unit,
     onDismissPendingImport: () -> Unit
@@ -446,6 +447,7 @@ fun HomeScreen(
             pendingImport = pendingImport,
             onUpdateOptions = onUpdatePendingOptions,
             onPickSrt = onPickSrtForPending,
+            onOpenSmartShare = onOpenSmartShareForPending,
             onStartAutoCaptions = onStartAutoCaptions,
             onSkipCaptions = onSkipCaptions,
             onDismiss = onDismissPendingImport
@@ -645,6 +647,7 @@ fun ProjectImportSheet(
     pendingImport: PendingImport,
     onUpdateOptions: ((TranscriptionOptions) -> TranscriptionOptions) -> Unit,
     onPickSrt: () -> Unit,
+    onOpenSmartShare: () -> Unit = {},
     onStartAutoCaptions: () -> Unit,
     onSkipCaptions: () -> Unit,
     onDismiss: () -> Unit
@@ -695,7 +698,50 @@ fun ProjectImportSheet(
                 }
             }
 
-            // ---- OPTION 1: Offline .SRT / .ASS Subtitle Import ----
+            // ---- OPTION 1: Smart Share AI (Gemini / ChatGPT / Claude — Free) ----
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(CapSelectionYellow.copy(alpha = 0.16f))
+                    .border(1.5.dp, CapSelectionYellow.copy(alpha = 0.85f), RoundedCornerShape(16.dp))
+                    .clickable(onClick = onOpenSmartShare)
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                    .testTag("smart_share_pending_button"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(CapSelectionYellow),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.Outlined.AutoAwesome,
+                        contentDescription = null,
+                        tint = CapBackground,
+                        modifier = Modifier.size(21.dp)
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        "Smart Share AI (Free)",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp,
+                        color = CapTextPrimary
+                    )
+                    Text(
+                        "Send to your Gemini, ChatGPT or Claude • Auto SRT",
+                        fontSize = 11.sp,
+                        color = CapTextSecondary
+                    )
+                }
+                Icon(Icons.Rounded.Add, contentDescription = null, tint = CapSelectionYellow)
+            }
+
+            // ---- OPTION 2: Offline .SRT / .ASS Subtitle Import ----
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(
                     modifier = Modifier

@@ -14,20 +14,59 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Text
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ai.configureAppCheck
 import com.example.data.model.ExportFormat
+import com.example.data.model.TranscriptionOptions
+import com.example.ui.components.SmartShareSheet
 import com.example.ui.screens.EditorScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.ProcessingScreen
+import com.example.ui.theme.CapBackground
 import com.example.ui.theme.CapEditTheme
+import com.example.ui.theme.CapSheet
+import com.example.ui.theme.CapSuccess
+import com.example.ui.theme.CapTextPrimary
+import com.example.ui.theme.CapTextSecondary
 import com.example.ui.viewmodel.AppScreen
 import com.example.ui.viewmodel.CapEditViewModel
 import com.example.ui.viewmodel.ImportLaunchMode
@@ -62,6 +101,7 @@ class MainActivity : ComponentActivity() {
                 val swatches by viewModel.swatches.collectAsStateWithLifecycle()
                 val highlightPresets by viewModel.highlightPresets.collectAsStateWithLifecycle()
                 val backupState by viewModel.backupState.collectAsStateWithLifecycle()
+                val smartShareState by viewModel.smartShareState.collectAsStateWithLifecycle()
                 val transcriptionState by viewModel.transcriptionState.collectAsStateWithLifecycle()
                 val exportState by viewModel.exportState.collectAsStateWithLifecycle()
                 val eyedropperFrame by viewModel.eyedropperFrame.collectAsStateWithLifecycle()
@@ -188,6 +228,7 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                Box(modifier = Modifier.fillMaxSize()) {
                 when (screen) {
                     AppScreen.Home -> {
                         val homeColorCount = remember(projects, swatches, highlightPresets) {
@@ -233,6 +274,7 @@ class MainActivity : ComponentActivity() {
                             onPickSrtForPending = {
                                 srtPendingPickerLauncher.launch(arrayOf("*/*"))
                             },
+                            onOpenSmartShareForPending = viewModel::openSmartShareForPendingImport,
                             onStartAutoCaptions = viewModel::startAutoCaptionsForPendingImport,
                             onSkipCaptions = viewModel::createProjectWithoutCaptions,
                             onDismissPendingImport = viewModel::dismissPendingImport
@@ -243,6 +285,7 @@ class MainActivity : ComponentActivity() {
                         ProcessingScreen(
                             state = transcriptionState,
                             onRetry = viewModel::retryTranscription,
+                            onOpenSmartShare = viewModel::openSmartShareFromFailureScreen,
                             onEditManually = viewModel::openEditorManuallyAfterFailure,
                             onCancel = viewModel::cancelTranscription
                         )
@@ -334,6 +377,7 @@ class MainActivity : ComponentActivity() {
                                 onImportSrt = {
                                     srtEditorPickerLauncher.launch(arrayOf("*/*"))
                                 },
+                                onOpenSmartShare = viewModel::openSmartShareForCurrentProject,
                                 onAutoHighlight = viewModel::autoHighlightCurrentProject,
                                 onRebalanceSegments = viewModel::rebalanceSegmentsAndFixTiming,
                                 onReTranscribe = viewModel::reTranscribeCurrentProject,
@@ -364,7 +408,124 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
+
+                // Floating 1-tap Clipboard Auto-Detect Banner when returning from Gemini/ChatGPT/Claude
+                AnimatedVisibility(
+                    visible = smartShareState.showClipboardAutoBanner &&
+                        !smartShareState.detectedClipboardSrt.isNullOrBlank() &&
+                        smartShareState.detectedClipboardCueCount > 0,
+                    enter = slideInVertically { -it } + fadeIn(),
+                    exit = slideOutVertically { -it } + fadeOut(),
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .statusBarsPadding()
+                        .padding(horizontal = 14.dp, vertical = 10.dp)
+                ) {
+                    val clipText = smartShareState.detectedClipboardSrt.orEmpty()
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(CapSheet)
+                            .border(1.5.dp, CapSuccess.copy(alpha = 0.8f), RoundedCornerShape(16.dp))
+                            .padding(start = 12.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            Icons.Rounded.CheckCircle,
+                            contentDescription = null,
+                            tint = CapSuccess,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "SRT detected in clipboard!",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = CapTextPrimary
+                            )
+                            Text(
+                                "${smartShareState.detectedClipboardCueCount} lines ready to apply",
+                                fontSize = 11.sp,
+                                color = CapTextSecondary
+                            )
+                        }
+                        Button(
+                            onClick = { viewModel.applySmartShareSubtitleText(clipText) },
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = CapSuccess,
+                                contentColor = CapBackground
+                            ),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Text("Apply", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        }
+                        IconButton(onClick = viewModel::dismissClipboardAutoBanner) {
+                            Icon(
+                                Icons.Rounded.Close,
+                                contentDescription = "Dismiss detected SRT",
+                                tint = CapTextSecondary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+
+                if (smartShareState.isSheetVisible) {
+                    val sheetTitle = when {
+                        smartShareState.isForPendingImport && pendingImport != null -> pendingImport!!.metadata.title
+                        currentProject != null -> currentProject!!.title
+                        pendingImport != null -> pendingImport!!.metadata.title
+                        else -> transcriptionState.projectTitle.ifBlank { "Clip" }
+                    }
+                    val sheetDuration = when {
+                        smartShareState.isForPendingImport && pendingImport != null -> pendingImport!!.metadata.durationMs
+                        currentProject != null -> currentProject!!.durationMs
+                        pendingImport != null -> pendingImport!!.metadata.durationMs
+                        else -> transcriptionState.durationMs.takeIf { it > 0L } ?: 30_000L
+                    }
+                    val sheetOptions = when {
+                        smartShareState.isForPendingImport && pendingImport != null -> pendingImport!!.options
+                        currentProject != null -> TranscriptionOptions(language = currentProject!!.language)
+                        else -> transcriptionState.options
+                    }
+                    SmartShareSheet(
+                        clipTitle = sheetTitle,
+                        durationMs = sheetDuration,
+                        initialOptions = sheetOptions,
+                        isPreparingShare = smartShareState.isPreparingShare,
+                        shareStatusMessage = smartShareState.shareStatusMessage,
+                        detectedClipboardSrt = smartShareState.detectedClipboardSrt,
+                        detectedClipboardCueCount = smartShareState.detectedClipboardCueCount,
+                        onShareToAi = { app, sendVideo, opts ->
+                            viewModel.shareClipToExternalAi(this@MainActivity, app, sendVideo, opts)
+                        },
+                        onCopyPromptOnly = viewModel::copySmartSharePromptOnly,
+                        onApplySubtitleText = viewModel::applySmartShareSubtitleText,
+                        onPickSubtitleFile = {
+                            if (smartShareState.isForPendingImport && pendingImport != null) {
+                                srtPendingPickerLauncher.launch(arrayOf("*/*"))
+                            } else {
+                                srtEditorPickerLauncher.launch(arrayOf("*/*"))
+                            }
+                        },
+                        onRefreshClipboard = {
+                            viewModel.refreshClipboardSubtitleOffer(showGlobalBanner = false)
+                        },
+                        onDismiss = viewModel::dismissSmartShareSheet
+                    )
+                }
+                }
             }
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            viewModel.onAppRegainedFocus()
         }
     }
 }

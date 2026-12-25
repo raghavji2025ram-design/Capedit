@@ -1022,6 +1022,7 @@ fun EditorScreen(
             onShare = onShareExport,
             onOpenExport = onOpenExport,
             onRetrySaveToGallery = onRetrySaveToGallery,
+            onExportAgain = onResetExportState,
             onDismiss = {
                 onResetExportState()
                 showExportSheet = false

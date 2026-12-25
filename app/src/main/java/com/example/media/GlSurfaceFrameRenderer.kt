@@ -207,7 +207,9 @@ internal class GlSurfaceFrameRenderer(private val surface: Surface) {
                 runCatching { EGL14.eglDestroyContext(eglDisplay, eglContext) }
                 eglContext = EGL14.EGL_NO_CONTEXT
             }
-            runCatching { EGL14.eglTerminate(eglDisplay) }
+            // Do NOT call EGL14.eglTerminate(eglDisplay) on EGL_DEFAULT_DISPLAY:
+            // it is a process-wide singleton shared with Compose/HWUI/MediaPlayer and
+            // subsequent exports (terminating it breaks repeat MP4 exports).
             eglDisplay = EGL14.EGL_NO_DISPLAY
         }
     }

@@ -102,6 +102,7 @@ class MainActivity : ComponentActivity() {
                 val highlightPresets by viewModel.highlightPresets.collectAsStateWithLifecycle()
                 val backupState by viewModel.backupState.collectAsStateWithLifecycle()
                 val smartShareState by viewModel.smartShareState.collectAsStateWithLifecycle()
+                val demoState by viewModel.demoState.collectAsStateWithLifecycle()
                 val transcriptionState by viewModel.transcriptionState.collectAsStateWithLifecycle()
                 val exportState by viewModel.exportState.collectAsStateWithLifecycle()
                 val eyedropperFrame by viewModel.eyedropperFrame.collectAsStateWithLifecycle()
@@ -242,6 +243,10 @@ class MainActivity : ComponentActivity() {
                             customFontCount = homeCustomFontCount,
                             presetCount = highlightPresets.size,
                             backupState = backupState,
+                            demoState = demoState,
+                            onOpenDemo = viewModel::openOrGenerateDemoProject,
+                            onCancelDemo = viewModel::cancelDemoGeneration,
+                            onDismissDemoError = viewModel::dismissDemoError,
                             onExportBackup = viewModel::exportBackup,
                             onImportBackup = {
                                 backupImportLauncher.launch(arrayOf("application/json", "*/*"))

@@ -29,10 +29,15 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Foreground service that runs video/caption exports reliably in the background
  * with a live progress notification, cancel action, and completion/error status.
+ *
+ * Uses monotonic job IDs and startId-scoped stopSelf(startId) so repeated/back-to-back
+ * exports never cancel or overwrite each other during teardown. Includes an in-process
+ * fallback coroutine if Android 12+ blocks foreground service launch.
  */
 class ExportForegroundService : Service() {
 
@@ -49,9 +54,10 @@ class ExportForegroundService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        latestStartId = startId
         when (intent?.action) {
             ACTION_CANCEL_EXPORT -> {
-                cancelActiveExport()
+                cancelActiveExport(startId)
                 return START_NOT_STICKY
             }
             ACTION_START_EXPORT -> {
@@ -59,10 +65,10 @@ class ExportForegroundService : Service() {
                 val format = runCatching {
                     if (formatName != null) ExportFormat.valueOf(formatName) else ExportFormat.BURNED_MP4
                 }.getOrDefault(ExportFormat.BURNED_MP4)
+                val requestId = intent.getLongExtra(EXTRA_JOB_ID, -1L)
                 val project = pendingProject
                 pendingProject = null
 
-                // Immediately promote to foreground to satisfy Android 8+ / 14+ timing guarantees
                 val initialTitle = project?.title ?: "CapEdit"
                 promoteToForeground(
                     buildProgressNotification(
@@ -73,21 +79,28 @@ class ExportForegroundService : Service() {
                     )
                 )
 
+                // If another export superseded this request before onStartCommand arrived, do not overwrite it
+                if (requestId > 0L && requestId != activeJobId.get()) {
+                    if (startId == latestStartId) stopForegroundAndSelf(startId)
+                    return START_NOT_STICKY
+                }
+
                 if (project == null) {
                     _exportState.value = ExportUiState(
                         isExporting = false,
                         format = format,
                         error = "No active project found for export."
                     )
-                    stopForegroundAndSelf()
+                    stopForegroundAndSelf(startId)
                     return START_NOT_STICKY
                 }
 
-                startExportJob(project, format)
+                val jobId = if (requestId > 0L) requestId else activeJobId.incrementAndGet()
+                startExportJob(project, format, jobId, startId)
                 return START_NOT_STICKY
             }
             else -> {
-                stopForegroundAndSelf()
+                stopForegroundAndSelf(startId)
                 return START_NOT_STICKY
             }
         }
@@ -100,8 +113,10 @@ class ExportForegroundService : Service() {
         super.onDestroy()
     }
 
-    private fun startExportJob(project: Project, format: ExportFormat) {
+    private fun startExportJob(project: Project, format: ExportFormat, jobId: Long, myStartId: Int) {
         exportJob?.cancel()
+        fallbackJob?.cancel()
+        fallbackJob = null
         lastNotifyTimeMs = 0L
         lastNotifyPct = -1
 
@@ -119,6 +134,7 @@ class ExportForegroundService : Service() {
                     project = project,
                     format = format,
                     onProgress = { progress, message ->
+                        if (activeJobId.get() != jobId) return@exportProject
                         val safeProgress = progress.coerceIn(0f, 1f)
                         _exportState.update {
                             it.copy(
@@ -135,6 +151,8 @@ class ExportForegroundService : Service() {
                         )
                     }
                 )
+
+                if (activeJobId.get() != jobId) return@launch
 
                 res.onSuccess { exportResult ->
                     _exportState.value = ExportUiState(
@@ -167,31 +185,40 @@ class ExportForegroundService : Service() {
                     )
                 }
             } catch (e: CancellationException) {
-                _exportState.value = ExportUiState()
+                if (activeJobId.get() == jobId) {
+                    _exportState.value = ExportUiState()
+                }
                 throw e
             } catch (t: Throwable) {
-                val errMsg = t.localizedMessage ?: "Export failed."
-                _exportState.value = ExportUiState(
-                    isExporting = false,
-                    format = format,
-                    error = errMsg
-                )
-                postFinishedNotification(
-                    title = "Export failed",
-                    text = errMsg,
-                    isError = true
-                )
+                if (activeJobId.get() == jobId) {
+                    val errMsg = t.localizedMessage ?: "Export failed."
+                    _exportState.value = ExportUiState(
+                        isExporting = false,
+                        format = format,
+                        error = errMsg
+                    )
+                    postFinishedNotification(
+                        title = "Export failed",
+                        text = errMsg,
+                        isError = true
+                    )
+                }
             } finally {
-                stopForegroundAndSelf()
+                if (activeJobId.get() == jobId && myStartId == latestStartId) {
+                    stopForegroundAndSelf(myStartId)
+                }
             }
         }
     }
 
-    private fun cancelActiveExport() {
+    private fun cancelActiveExport(myStartId: Int) {
+        activeJobId.incrementAndGet()
         exportJob?.cancel()
         exportJob = null
+        fallbackJob?.cancel()
+        fallbackJob = null
         _exportState.value = ExportUiState()
-        stopForegroundAndSelf()
+        stopForegroundAndSelf(myStartId)
     }
 
     private fun promoteToForeground(notification: Notification) {
@@ -207,9 +234,9 @@ class ExportForegroundService : Service() {
         }
     }
 
-    private fun stopForegroundAndSelf() {
+    private fun stopForegroundAndSelf(startId: Int) {
         runCatching { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) }
-        stopSelf()
+        stopSelf(startId)
     }
 
     private fun maybePostProgressNotification(title: String, message: String, progressPct: Int) {
@@ -317,6 +344,7 @@ class ExportForegroundService : Service() {
         private const val ACTION_START_EXPORT = "com.example.action.START_EXPORT"
         private const val ACTION_CANCEL_EXPORT = "com.example.action.CANCEL_EXPORT"
         private const val EXTRA_FORMAT = "extra_export_format"
+        private const val EXTRA_JOB_ID = "extra_export_job_id"
 
         private const val CHANNEL_PROGRESS_ID = "capedit_export_progress"
         private const val CHANNEL_DONE_ID = "capedit_export_done"
@@ -325,6 +353,15 @@ class ExportForegroundService : Service() {
         private const val REQ_OPEN_APP = 5101
         private const val REQ_CANCEL = 5102
 
+        private val activeJobId = AtomicLong(0L)
+        private val fallbackScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+        @Volatile
+        private var fallbackJob: Job? = null
+
+        @Volatile
+        private var latestStartId: Int = 0
+
         @Volatile
         private var pendingProject: Project? = null
 
@@ -332,6 +369,10 @@ class ExportForegroundService : Service() {
         val exportState: StateFlow<ExportUiState> = _exportState.asStateFlow()
 
         fun startExport(context: Context, project: Project, format: ExportFormat) {
+            val appCtx = context.applicationContext
+            val jobId = activeJobId.incrementAndGet()
+            fallbackJob?.cancel()
+            fallbackJob = null
             pendingProject = project
             _exportState.value = ExportUiState(
                 isExporting = true,
@@ -339,19 +380,88 @@ class ExportForegroundService : Service() {
                 progress = 0.02f,
                 message = "Starting background export…"
             )
-            val intent = Intent(context.applicationContext, ExportForegroundService::class.java).apply {
+            val intent = Intent(appCtx, ExportForegroundService::class.java).apply {
                 action = ACTION_START_EXPORT
                 putExtra(EXTRA_FORMAT, format.name)
+                putExtra(EXTRA_JOB_ID, jobId)
             }
-            ContextCompat.startForegroundService(context.applicationContext, intent)
+            try {
+                ContextCompat.startForegroundService(appCtx, intent)
+            } catch (_: Throwable) {
+                // Fallback if Android 12+ blocks foreground service launch (e.g. immediately after returning from Gallery/Share)
+                pendingProject = null
+                runInProcessFallback(appCtx, project, format, jobId)
+            }
+        }
+
+        private fun runInProcessFallback(
+            appContext: Context,
+            project: Project,
+            format: ExportFormat,
+            jobId: Long
+        ) {
+            fallbackJob = fallbackScope.launch {
+                try {
+                    val res = CaptionExporter.exportProject(
+                        context = appContext,
+                        project = project,
+                        format = format,
+                        onProgress = { progress, message ->
+                            if (activeJobId.get() != jobId) return@exportProject
+                            _exportState.update {
+                                it.copy(
+                                    isExporting = true,
+                                    format = format,
+                                    progress = progress.coerceIn(0f, 1f),
+                                    message = message
+                                )
+                            }
+                        }
+                    )
+                    if (activeJobId.get() != jobId) return@launch
+                    res.onSuccess { exportResult ->
+                        _exportState.value = ExportUiState(
+                            isExporting = false,
+                            format = format,
+                            progress = 1f,
+                            message = exportResult.galleryMessage,
+                            result = exportResult
+                        )
+                    }.onFailure { err ->
+                        _exportState.value = ExportUiState(
+                            isExporting = false,
+                            format = format,
+                            error = err.localizedMessage ?: "Export failed."
+                        )
+                    }
+                } catch (e: CancellationException) {
+                    if (activeJobId.get() == jobId) {
+                        _exportState.value = ExportUiState()
+                    }
+                    throw e
+                } catch (t: Throwable) {
+                    if (activeJobId.get() == jobId) {
+                        _exportState.value = ExportUiState(
+                            isExporting = false,
+                            format = format,
+                            error = t.localizedMessage ?: "Export failed."
+                        )
+                    }
+                }
+            }
         }
 
         fun cancelExport(context: Context) {
+            activeJobId.incrementAndGet()
+            fallbackJob?.cancel()
+            fallbackJob = null
+            pendingProject = null
             val intent = Intent(context.applicationContext, ExportForegroundService::class.java).apply {
                 action = ACTION_CANCEL_EXPORT
             }
             runCatching { context.applicationContext.startService(intent) }
                 .onFailure { _exportState.value = ExportUiState() }
+            _exportState.value = ExportUiState()
         }
 
         fun resetExportState() {

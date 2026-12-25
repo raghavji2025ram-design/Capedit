@@ -36,6 +36,7 @@ import com.example.media.AssParser
 import com.example.media.AudioChunk
 import com.example.media.AudioExtractor
 import com.example.media.CaptionExporter
+import com.example.media.DemoVideoGenerator
 import com.example.media.ExportForegroundService
 import com.example.media.ExportResult
 import com.example.media.ExternalAiApp
@@ -115,6 +116,13 @@ data class SmartShareUiState(
     val showClipboardAutoBanner: Boolean = false
 )
 
+data class DemoUiState(
+    val isGenerating: Boolean = false,
+    val progress: Float = 0f,
+    val message: String = "",
+    val error: String? = null
+)
+
 class CapEditViewModel(application: Application) : AndroidViewModel(application) {
     private val context = application.applicationContext
     private val dao = CapEditDatabase.getInstance(context).capEditDao()
@@ -138,6 +146,10 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
     private val _smartShareState = MutableStateFlow(SmartShareUiState())
     val smartShareState: StateFlow<SmartShareUiState> = _smartShareState.asStateFlow()
 
+    private val _demoState = MutableStateFlow(DemoUiState())
+    val demoState: StateFlow<DemoUiState> = _demoState.asStateFlow()
+
+    private var demoJob: Job? = null
     private var lastHandledClipboardHash: Int? = null
     private var lastCopiedPromptHash: Int? = null
 
@@ -952,6 +964,70 @@ class CapEditViewModel(application: Application) : AndroidViewModel(application)
             repository.deleteProject(project)
             _toastMessage.value = "Project deleted"
         }
+    }
+
+    // ---- 60s 75MB Demo Studio Project ----
+
+    fun openOrGenerateDemoProject() {
+        if (_demoState.value.isGenerating) return
+        demoJob?.cancel()
+        demoJob = viewModelScope.launch {
+            val existingFile = DemoVideoGenerator.resolveDemoFile(context)
+            val existingProject = projects.value.firstOrNull {
+                it.id == DemoVideoGenerator.DEMO_PROJECT_ID &&
+                    it.videoPath.isNotBlank() &&
+                    File(it.videoPath).exists() &&
+                    File(it.videoPath).length() > 10_000L
+            }
+            if (existingProject != null && existingFile != null) {
+                openProject(existingProject)
+                _toastMessage.value = "Opened Demo project (01:00 • 75 MB)"
+                return@launch
+            }
+
+            _demoState.value = DemoUiState(
+                isGenerating = true,
+                progress = 0.02f,
+                message = "Preparing 60s HD demo video (75 MB)…",
+                error = null
+            )
+
+            val result = DemoVideoGenerator.ensureDemoVideoFile(context) { prog, msg ->
+                _demoState.update {
+                    it.copy(isGenerating = true, progress = prog.coerceIn(0f, 1f), message = msg, error = null)
+                }
+            }
+
+            result.onSuccess { file ->
+                val demoProj = existingProject?.copy(videoPath = file.absolutePath, updatedAt = System.currentTimeMillis())
+                    ?: DemoVideoGenerator.buildDemoProject(file)
+                repository.saveProject(demoProj)
+                _demoState.value = DemoUiState()
+                openProject(demoProj)
+                _toastMessage.value = "Demo ready (01:00 • 75 MB) — test all features!"
+            }.onFailure { err ->
+                if (err is CancellationException) {
+                    _demoState.value = DemoUiState()
+                    throw err
+                }
+                _demoState.value = DemoUiState(
+                    isGenerating = false,
+                    progress = 0f,
+                    message = "",
+                    error = err.localizedMessage ?: "Could not create demo video."
+                )
+            }
+        }
+    }
+
+    fun cancelDemoGeneration() {
+        demoJob?.cancel()
+        demoJob = null
+        _demoState.value = DemoUiState()
+    }
+
+    fun dismissDemoError() {
+        _demoState.value = DemoUiState()
     }
 
     // ---- Playback & Mode Controls ----

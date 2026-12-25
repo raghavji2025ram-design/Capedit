@@ -72,6 +72,7 @@ fun ExportSheet(
     onShare: (ExportResult) -> Unit,
     onOpenExport: (ExportResult) -> Unit = {},
     onRetrySaveToGallery: (ExportResult) -> Unit = {},
+    onExportAgain: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -273,14 +274,29 @@ fun ExportSheet(
                         Spacer(Modifier.width(8.dp))
                         Text("Open Share Sheet", fontWeight = FontWeight.SemiBold)
                     }
-                    OutlinedButton(
-                        onClick = onDismiss,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp),
-                        shape = RoundedCornerShape(50)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Text("Done", color = CapTextPrimary)
+                        OutlinedButton(
+                            onClick = onExportAgain,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("export_again_button"),
+                            shape = RoundedCornerShape(50)
+                        ) {
+                            Text("Export again", color = CapSelectionYellow, fontWeight = FontWeight.SemiBold)
+                        }
+                        OutlinedButton(
+                            onClick = onDismiss,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp),
+                            shape = RoundedCornerShape(50)
+                        ) {
+                            Text("Done", color = CapTextPrimary)
+                        }
                     }
                 }
 

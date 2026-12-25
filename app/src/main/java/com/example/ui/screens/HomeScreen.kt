@@ -40,6 +40,7 @@ import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.MovieCreation
+import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.RotateRight
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -47,9 +48,11 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Switch
@@ -98,6 +101,7 @@ import com.example.ui.theme.CapTextTimestamp
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.components.BackupRestoreDialog
 import com.example.ui.viewmodel.BackupUiState
+import com.example.ui.viewmodel.DemoUiState
 import com.example.ui.viewmodel.PendingImport
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -110,6 +114,10 @@ fun HomeScreen(
     customFontCount: Int = 0,
     presetCount: Int = 0,
     backupState: BackupUiState = BackupUiState(),
+    demoState: DemoUiState = DemoUiState(),
+    onOpenDemo: () -> Unit = {},
+    onCancelDemo: () -> Unit = {},
+    onDismissDemoError: () -> Unit = {},
     onExportBackup: () -> Unit = {},
     onImportBackup: () -> Unit = {},
     onShareBackup: () -> Unit = {},
@@ -152,16 +160,17 @@ fun HomeScreen(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Row(
+                    modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(40.dp)
-                            .clip(RoundedCornerShape(12.dp))
+                            .size(38.dp)
+                            .clip(RoundedCornerShape(11.dp))
                             .background(
                                 Brush.linearGradient(
                                     listOf(CapSelectionYellow, Color(0xFF10B981))
@@ -173,7 +182,7 @@ fun HomeScreen(
                             imageVector = Icons.Rounded.MovieCreation,
                             contentDescription = null,
                             tint = CapBackground,
-                            modifier = Modifier.size(22.dp)
+                            modifier = Modifier.size(21.dp)
                         )
                     }
                     Column {
@@ -181,28 +190,33 @@ fun HomeScreen(
                             text = "CapEdit",
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
-                            color = CapTextPrimary
+                            color = CapTextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             text = "Mobile Caption Studio",
-                            fontSize = 12.sp,
+                            fontSize = 11.sp,
                             color = CapAccentCyan,
-                            fontWeight = FontWeight.Medium
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Row(
                         modifier = Modifier
+                            .minimumInteractiveComponentSize()
                             .clip(RoundedCornerShape(50))
                             .background(CapActiveSegment)
                             .border(1.dp, CapAccentCyan.copy(alpha = 0.65f), RoundedCornerShape(50))
                             .clickable { showBackupDialog = true }
-                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                            .padding(horizontal = 9.dp, vertical = 6.dp)
                             .testTag("home_backup_button"),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -217,21 +231,34 @@ fun HomeScreen(
                             text = "Backup",
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = CapAccentCyan
+                            color = CapAccentCyan,
+                            maxLines = 1
                         )
                     }
-                    Box(
+                    Row(
                         modifier = Modifier
+                            .minimumInteractiveComponentSize()
                             .clip(RoundedCornerShape(50))
-                            .background(CapSurfaceElevated)
-                            .border(1.dp, CapDivider, RoundedCornerShape(50))
-                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                            .background(CapSelectionYellow.copy(alpha = 0.16f))
+                            .border(1.2.dp, CapSelectionYellow.copy(alpha = 0.9f), RoundedCornerShape(50))
+                            .clickable(onClick = onOpenDemo)
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                            .testTag("home_demo_button"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PlayCircle,
+                            contentDescription = "Open 60-second 75 MB Demo video",
+                            tint = CapSelectionYellow,
+                            modifier = Modifier.size(15.dp)
+                        )
                         Text(
-                            text = "${projects.size} ${if (projects.size == 1) "project" else "projects"}",
-                            fontFamily = JetBrainsMonoFontFamily,
+                            text = "Demo",
                             fontSize = 11.sp,
-                            color = CapTextSecondary
+                            fontWeight = FontWeight.Bold,
+                            color = CapSelectionYellow,
+                            maxLines = 1
                         )
                     }
                 }
@@ -362,12 +389,31 @@ fun HomeScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "Recent projects",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = CapTextPrimary
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "Recent projects",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = CapTextPrimary
+                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(CapSurfaceElevated)
+                            .border(1.dp, CapDivider, RoundedCornerShape(50))
+                            .padding(horizontal = 8.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            text = "${projects.size}",
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontSize = 11.sp,
+                            color = CapTextSecondary
+                        )
+                    }
+                }
                 if (projects.isNotEmpty()) {
                     Text(
                         text = "Tap to open timeline",
@@ -493,6 +539,100 @@ fun HomeScreen(
             onDismiss = {
                 onClearBackupStatus()
                 showBackupDialog = false
+            }
+        )
+    }
+
+    if (demoState.isGenerating || demoState.error != null) {
+        AlertDialog(
+            onDismissRequest = {
+                if (demoState.error != null) onDismissDemoError()
+            },
+            containerColor = CapSheet,
+            title = {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.PlayCircle,
+                        contentDescription = null,
+                        tint = CapSelectionYellow,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Text(
+                        text = if (demoState.error != null) "Demo setup failed" else "Creating 60s Demo Video",
+                        color = CapTextPrimary,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 17.sp
+                    )
+                }
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (demoState.error != null) {
+                        Text(
+                            text = demoState.error,
+                            color = CapDanger,
+                            fontSize = 13.sp
+                        )
+                    } else {
+                        Text(
+                            text = demoState.message.ifBlank { "Generating 1080×1920 • 30fps • 75 MB demo…" },
+                            color = CapTextSecondary,
+                            fontSize = 13.sp
+                        )
+                        LinearProgressIndicator(
+                            progress = { demoState.progress.coerceIn(0f, 1f) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(8.dp)
+                                .clip(RoundedCornerShape(50)),
+                            color = CapSelectionYellow,
+                            trackColor = CapSurfaceElevated
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "01:00 • 1080×1920 • 75 MB",
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = 10.sp,
+                                color = CapTextTimestamp
+                            )
+                            Text(
+                                text = "${(demoState.progress * 100f).toInt().coerceIn(0, 100)}%",
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = CapSelectionYellow
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                if (demoState.error != null) {
+                    TextButton(onClick = {
+                        onDismissDemoError()
+                        onOpenDemo()
+                    }) {
+                        Text("Retry", color = CapSelectionYellow, fontWeight = FontWeight.Bold)
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        if (demoState.error != null) onDismissDemoError() else onCancelDemo()
+                    }
+                ) {
+                    Text(
+                        text = if (demoState.error != null) "Close" else "Cancel",
+                        color = CapTextSecondary
+                    )
+                }
             }
         )
     }
